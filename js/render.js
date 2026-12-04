@@ -462,6 +462,7 @@ var Render = (function () {
       if (r.promotions > 0) label = "node " + (r.primaryNode === "A" ? "B" : "A") +
         " (primary is " + r.primaryNode + ") · " + label;
       if (r.diverged > 0) label += " · " + r.diverged + " diverged";
+      if (r.schemaDrift) label += " · SCHEMA DRIFT";
       ctx.fillText(label, lp[0], lp[1]);
     }
   }
@@ -518,6 +519,7 @@ var Render = (function () {
       ctx.font = (9 * Math.min(cam.zoom, 1.2)) + "px Consolas, monospace";
       var line = "LSN " + r.generated + " · watermark " + r.applied +
         " · retained " + Sim.replRetained(s);
+      if (r.compacted > 0) line += " · compacted " + r.compacted;
       if (r.encrypted) line += " · AES-GCM";
       if (r.dlq > 0) line += " · DLQ " + r.dlq;
       ctx.fillText(line, ip[0], ip[1]);

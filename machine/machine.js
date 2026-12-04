@@ -322,6 +322,10 @@ const CORRESPONDENCE = [
    'Promote — promoteReplica() resets FB_REPL_ROLE to PRIMARY after draining lag'],
   ['Undoing history from the journal',
    'Rewind — rewindToLsn() replays BEFORE_JSON images in reverse LSN order'],
+  ['Journal compaction coalesces superseded row mutations',
+   'compactJournal() / applyRetentionPolicy() collapses INSERT+UPDATE or UPDATE+UPDATE in FB_REPL_JOURNAL$'],
+  ['Schema compatibility guard & telemetry metrics',
+   'checkReplicationSchemaCompatibility() + createReplicationMetricsCollector().collect()'],
 ];
 
 // ---- helpers -------------------------------------------------------------
@@ -650,17 +654,11 @@ function replicationApi(name) {
   return engineMod[name];
 }
 
-/* Workaround for firebird-wasm 0.20.1: its replication tables use a column
- * named PUBLICATION, which has been a reserved word since Firebird 4.0
- * (ALTER DATABASE ENABLE PUBLICATION), so the real engine rejects the DDL
- * with "Token unknown - PUBLICATION". The library's own simulator runs on
- * in-memory nodes and never reaches the engine, which is how it shipped.
- *
- * The fix here is the smallest one that is still correct SQL: quote the
- * identifier in statements that touch the FB_REPL_* tables. "PUBLICATION"
- * names the same column as an unquoted PUBLICATION would have, so rows still
- * come back keyed PUBLICATION and the library reads them unchanged. Remove
- * this once upstream quotes or renames the column. */
+/* Safety wrapper for firebird-wasm 0.20.1 bundles (fixed upstream in 0.20.2):
+ * 1. In 0.20.1, replication tables used an unquoted PUBLICATION column, which
+ *    has been a reserved word since Firebird 4.0 (ALTER DATABASE ENABLE
+ *    PUBLICATION). 0.20.2+ quotes "PUBLICATION" upstream; quoting it here is
+ *    idempotent and keeps 0.20.1 bundles working. */
 const RESERVED_REPL_COLUMNS = /(^|[^"\w$])(PUBLICATION)(?![\w$"])/g;
 
 function quoteReservedReplColumns(sql) {
@@ -668,10 +666,9 @@ function quoteReservedReplColumns(sql) {
   return sql.replace(RESERVED_REPL_COLUMNS, '$1"$2"');
 }
 
-/* Second workaround, same release: FirebirdBrowser.exec() splits its input on
- * ';' the way isql does, but the library passes PSQL trigger bodies to it
- * without a SET TERM, so the CREATE TRIGGER is cut off at its first DECLARE.
- * Wrapping PSQL DDL in SET TERM is exactly what a person would type in isql. */
+/* 2. In 0.20.1, PSQL trigger DDL was passed to FirebirdBrowser.exec() without
+ *    SET TERM, so the ';' statement splitter cut CREATE TRIGGER off at the
+ *    first DECLARE. 0.20.2+ wraps PSQL triggers in SET TERM ^ ; upstream. */
 const PSQL_DDL = /^\s*(CREATE(\s+OR\s+ALTER)?|RECREATE|ALTER)\s+(TRIGGER|PROCEDURE|FUNCTION|PACKAGE)\b|^\s*EXECUTE\s+BLOCK\b/i;
 
 function wrapPsqlTerm(sql, params) {
@@ -783,6 +780,27 @@ async function runReplicate() {
       }
     }
 
+    // 1b. schema compatibility check (firebird-wasm >= 0.20.3)
+    let schemaCompatible = true;
+    if (typeof engineMod.checkReplicationSchemaCompatibility === 'function') {
+      try {
+        const schemaReport = await engineMod.checkReplicationSchemaCompatibility({
+          sourceDb: firebirdSafe(db),
+          targetDb: firebirdSafe(replica),
+          tables: [REPL_TABLE],
+        });
+        schemaCompatible = !!schemaReport.compatible;
+        renderStep(`-- checkReplicationSchemaCompatibility({ tables: ['${REPL_TABLE}'] })`, {
+          rows: [{
+            TABLE: REPL_TABLE,
+            COMPATIBLE: schemaReport.compatible,
+            ISSUES: (schemaReport.issues || []).length,
+            REMEDIATION_DDL: (schemaReport.remediationDdl || []).length,
+          }],
+        }, null);
+      } catch (e) { /* optional on older engine builds */ }
+    }
+
     // 2. pair them: publication on the primary, subscription on the replica.
     // On firebird-wasm >= 0.20.2, PSQL capture triggers (FB_REPL_TRG_REPL_DEMO$)
     // and captureTableChanges() share FB_REPL_LSN_GEN$ and deduplicate keys;
@@ -824,6 +842,26 @@ async function runReplicate() {
     const entries = await pub.fetchChangesSince(replCheckpointLsn);
     renderStep(`-- primaryPublication.${useTriggers ? '' : 'captureTableChanges(); '}fetchChangesSince(${replCheckpointLsn})  (FB_REPL_JOURNAL$)`,
       { rows: entryRows(entries) }, null);
+
+    // 4b. journal compaction (firebird-wasm >= 0.20.3): coalesce INSERT + UPDATE
+    // on row (base + 2) into a single net INSERT at the latest LSN.
+    let compactStats = null;
+    if (typeof engineMod.compactJournal === 'function') {
+      try {
+        compactStats = await engineMod.compactJournal(firebirdSafe(db), {
+          fromLsn: replCheckpointLsn + 1,
+        });
+        renderStep(`-- compactJournal(primary, { fromLsn: ${replCheckpointLsn + 1} })  (FB_REPL_JOURNAL$)`, {
+          rows: [{
+            ENTRIES_BEFORE: compactStats.entriesBefore,
+            ENTRIES_AFTER: compactStats.entriesAfter,
+            REMOVED: compactStats.entriesRemoved,
+            KEYS_COMPACTED: compactStats.keysCompacted,
+            HIGHEST_LSN: compactStats.highestLsn,
+          }],
+        }, null);
+      } catch (e) { /* optional on older engine builds */ }
+    }
     const before = await replicator.stats();
 
     // 5. one replication cycle, then compare both databases
@@ -860,6 +898,30 @@ async function runReplicate() {
       }, null);
     } catch (e) { /* slots are a courtesy readout */ }
 
+    // 6b. structured replication telemetry snapshot (firebird-wasm >= 0.20.3)
+    let metricsSnap = null;
+    if (typeof engineMod.createReplicationMetricsCollector === 'function') {
+      try {
+        const collector = engineMod.createReplicationMetricsCollector({
+          publication: pub,
+          subscription: replicator.replicaSubscription,
+          nodeId: 'machine-primary',
+        });
+        metricsSnap = await collector.collect();
+        renderStep('-- createReplicationMetricsCollector().collect()', {
+          rows: [{
+            NODE: metricsSnap.nodeId,
+            PRIMARY_LSN: metricsSnap.primaryLsn,
+            WATERMARK: metricsSnap.replicaWatermark,
+            LAG_ENTRIES: metricsSnap.lagEntries,
+            JOURNAL_DEPTH: metricsSnap.journalDepth,
+            ACTIVE_SLOTS: metricsSnap.activeSlots,
+            DLQ_DEPTH: metricsSnap.dlqDepth,
+          }],
+        }, null);
+      } catch (e) { /* optional on older engine builds */ }
+    }
+
     const ok = sameRows(primaryRows, replicaRows) && after.lagEntries === 0;
     broadcastTelemetry({
       replication: {
@@ -871,14 +933,22 @@ async function runReplicate() {
         lagAfter: after.lagEntries,
         applied: p2r.appliedCount || 0,
         slots: slots.length,
+        compactedRemoved: compactStats ? compactStats.entriesRemoved : 0,
+        schemaCompatible,
+        journalDepth: metricsSnap ? metricsSnap.journalDepth : null,
       },
     });
+    const compactNote = compactStats && compactStats.entriesRemoved > 0
+      ? ` compactJournal() coalesced ${compactStats.entriesBefore} → ${compactStats.entriesAfter} ` +
+        `entries (${compactStats.entriesRemoved} superseded row mutation removed) before shipping.`
+      : '';
     verdictBox(ok, ok
       ? `${writes.length} statements became ${entries.length} LSN-stamped journal ` +
         `entr${entries.length === 1 ? 'y' : 'ies'} in FB_REPL_JOURNAL$` +
         (useTriggers
           ? `, captured live by the PSQL trigger FB_REPL_TRG_REPL_DEMO$ (3 INSERTs and 1 UPDATE with its BEFORE and AFTER JSON images).`
           : `: captureTableChanges() diffs the table against its last mirror, so it sees net state — an INSERT followed by an UPDATE of the same row is journalled once, as an INSERT of the final row.`) +
+        compactNote +
         ` Before the pull the replica was ${before.lagEntries} behind; one sync() applied ` +
         `${p2r.appliedCount || 0} in LSN order and it now matches the primary row ` +
         `for row (${replicaRows.length} rows, watermark ${after.replicaWatermark}). ` +

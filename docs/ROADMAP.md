@@ -362,35 +362,45 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
     Library (RDB$)`, `Compiler & Optimizer (CMP)`, and `Record Version Towers`
     inspector panels and hover readouts.
 
-### 33. [x] `firebird-wasm` 0.20 logical replication in the Machine Room & Journal Yard — *Completed*
-- **What `firebird-wasm` 0.20 adds:** library-level logical replication —
+### 33. [x] `firebird-wasm` 0.20.3 logical replication, journal compaction, DDL guard & telemetry in the Machine Room & Journal Yard — *Completed*
+- **What `firebird-wasm` 0.20–0.20.3 adds:** library-level logical replication —
   `replicateDatabases()`, PSQL capture triggers writing `FB_REPL_JOURNAL$`
-  with LSNs, subscriber watermarks (`FB_REPL_WATERMARKS$`), replication slots
-  and `pruneAcked()` (`FB_REPL_SLOTS$`), `promoteReplica()`, `rewindToLsn()`,
-  a dead-letter queue (`FB_REPL_DLQ$`) and AES-256-GCM + gzip segments.
-- **Machine Room:** new **Replicate**, **Promote** and **Rewind** buttons run
+  with LSNs (`installTriggers: true` on `>= 0.20.2`), subscriber watermarks
+  (`FB_REPL_WATERMARKS$`), replication slots and `pruneAcked()`
+  (`FB_REPL_SLOTS$`), `compactJournal()` / `applyRetentionPolicy()` (`0.20.3`),
+  `checkReplicationSchemaCompatibility()` / `resolveDdlConflict()` (`0.20.3`),
+  `createReplicationMetricsCollector()` / `formatPrometheusReplicationMetrics()`
+  (`0.20.3`), `promoteReplica()`, `rewindToLsn()`, a dead-letter queue
+  (`FB_REPL_DLQ$`) and AES-256-GCM + gzip segments.
+- **Machine Room:** **Replicate**, **Promote** and **Rewind** buttons run
   the real API between two separate engine databases (own worker, own
-  IndexedDB store), capture writes into the journal, render the entries,
-  `replicator.stats()` lag before/after, slots and the prune horizon, and
-  compute every verdict from the returned numbers. Each run broadcasts
-  `{ replication }` telemetry to the city.
-- **City model (`sim.js`):** the Journal Yard now tracks head LSN, replica
-  watermark and retained entries; `Sim.replPruneAcked`, `Sim.toggleLaggingSlot`,
-  `Sim.replPromote` (refused while lagging unless forced), `Sim.replRewind`
-  (not replicated — leaves the replica diverged), `Sim.setReplPoison` /
-  `Sim.replRetryDlq` and `Sim.setReplEncryption`, all operable from the
-  Journal Yard and Replica Database inspectors.
+  IndexedDB store), verify schema alignment via
+  `checkReplicationSchemaCompatibility()`, capture writes into the journal via
+  the PSQL trigger `FB_REPL_TRG_REPL_DEMO$`, coalesce superseded per-row
+  mutations via `compactJournal()`, render `replicator.stats()` lag
+  before/after, slots and the prune horizon, sample telemetry via
+  `createReplicationMetricsCollector().collect()`, and compute every verdict
+  from the returned numbers. Each run broadcasts `{ replication }` telemetry to
+  the city.
+- **City model (`sim.js`):** the Journal Yard tracks head LSN, replica
+  watermark, retained entries, compacted mutations (`Sim.replCompactJournal`),
+  DDL schema drift & remediation (`Sim.replCheckSchema`), and structured
+  telemetry snapshots (`Sim.replMetricsSnapshot`), alongside `Sim.replPruneAcked`,
+  `Sim.toggleLaggingSlot`, `Sim.replPromote` (refused while lagging unless
+  forced), `Sim.replRewind` (not replicated — leaves the replica diverged),
+  `Sim.setReplPoison` / `Sim.replRetryDlq` and `Sim.setReplEncryption`, all
+  operable from the Journal Yard and Replica Database inspectors.
 - **Honesty note:** this is distinct from Firebird 4+'s engine replication
   (`replication.conf`, `Publisher.cpp`), which the Journal Yard still models
   for segment shipping and `disable_on_error`; both pages say so.
-- **Upstream issues found while wiring it to the real engine** (worked around
-  in `machine/machine.js` with `firebirdSafe()`, to be removed once fixed in
-  firebird-wasm): the journal's `PUBLICATION` column is a reserved word since
-  Firebird 4 and must be quoted; trigger DDL is passed to `exec()` without
-  `SET TERM`, so the statement splitter truncates it; and trigger capture plus
-  `sync()`'s mirror capture draw LSNs from two sources and collide on
-  `FB_REPL_JOURNAL$`'s primary key, so the Machine Room captures by mirror
-  diff only.
+- **Upstream engine fixes (`0.20.2` / `0.20.3`):** the real-engine issues found
+  while wiring `0.20.1` (`"PUBLICATION"` reserved-word quoting, `SET TERM ^ ;`
+  wrapping for PSQL triggers, and `FB_REPL_LSN_GEN$` coordination between
+  triggers and `captureTableChanges()`) were fixed upstream in `firebird-wasm`
+  `0.20.2`, and `0.20.3` added pre-publish engine verification along with
+  compaction, DDL compatibility checks, and Prometheus/OTel metrics.
+  `firebirdSafe()` remains in `machine/machine.js` as an idempotent fallback
+  for older `0.20.1` bundles.
 
 ---
 

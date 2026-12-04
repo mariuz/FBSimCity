@@ -124,9 +124,11 @@
       the model.</li>
     <li><b>Replication here is the library's, not the engine's.</b> The
       <b>Replicate</b>, <b>Promote</b> and <b>Rewind</b> buttons drive
-      firebird-wasm 0.20's logical replication between two real, separate
+      firebird-wasm 0.20.3's logical replication between two real, separate
       databases: each write is captured into <code>FB_REPL_JOURNAL$</code>
-      with an LSN, and a subscriber applies entries past its watermark.
+      with an LSN, <code>compactJournal()</code> coalesces superseded row
+      mutations, <code>checkReplicationSchemaCompatibility()</code> verifies
+      catalog alignment, and a subscriber applies entries past its watermark.
       Firebird 4+'s own replication — journal segments
       written below SQL, configured in <code>replication.conf</code> — is not
       available in this runtime, so the city's Journal Yard and Replicator

@@ -390,10 +390,32 @@
     t.ok("retryDlq() drains the quarantine", Sim.replRetryDlq(dq) > 0 && dq.repl.dlq === 0);
 
     var live = Sim.create();
-    Sim.ingestTelemetry(live, { replication: { event: "sync", entries: 4, lagBefore: 4, lagAfter: 0, replicaWatermark: 4 } });
+    Sim.ingestTelemetry(live, { replication: { event: "sync", entries: 4, lagBefore: 4, lagAfter: 0, replicaWatermark: 4, compactedRemoved: 1, schemaCompatible: true } });
     Sim.ingestTelemetry(live, { replication: { event: "promote", finalWatermark: 4 } });
     t.ok("machine-room replication telemetry reaches the Journal Yard",
-      live.repl.liveEvents === 2 && live.repl.primaryNode === "B");
+      live.repl.liveEvents === 2 && live.repl.primaryNode === "B" &&
+      live.repl.compacted === 1 && live.repl.ddlChecks === 1);
+
+    // firebird-wasm 0.20.3: compactJournal(), checkReplicationSchemaCompatibility(),
+    // and createReplicationMetricsCollector()
+    var cj = Sim.create();
+    cj.queryRate = 10; cj.updateRatio = 0.5;
+    Sim.setReplMode(cj, "async");
+    run(cj, 22);
+    var headLsnBeforeCompact = cj.repl.generated;
+    var retainedBeforeCompact = Sim.replRetained(cj);
+    var coalesced = Sim.replCompactJournal(cj);
+    t.ok("compactJournal() coalesces superseded row mutations while preserving head LSN",
+      coalesced > 0 && cj.repl.generated === headLsnBeforeCompact &&
+      Sim.replRetained(cj) < retainedBeforeCompact && cj.repl.compacted === coalesced,
+      "coalesced=" + coalesced + ", head=" + cj.repl.generated);
+    var driftRes = Sim.replCheckSchema(cj, true);
+    var remRes = Sim.replCheckSchema(cj, false);
+    var mSnap = Sim.replMetricsSnapshot(cj);
+    t.ok("checkReplicationSchemaCompatibility() detects and remediates DDL drift; metrics snapshot reports state",
+      driftRes.compatible === false && remRes.remediated === true &&
+      cj.repl.ddlRemediated === 1 && mSnap.schemaCompatible === true &&
+      mSnap.primaryLsn === cj.repl.generated && mSnap.compactedTotal === coalesced);
 
     // Firebird 5.0 ParallelWorkers (1..4) & Firebird 6.0 SQL schemas (PUBLIC / APP / AUDIT):
     var sw1 = Sim.create(), sw4 = Sim.create();
@@ -1505,6 +1527,9 @@
     t.ok("the machine room exposes promoteReplica() and rewindToLsn()",
       /id="promote"/.test(html) && /id="rewind"/.test(html) &&
       /replicationApi\('promoteReplica'\)/.test(js) && /replicationApi\('rewindToLsn'\)/.test(js));
+    t.ok("the machine room wires firebird-wasm 0.20.3 compactJournal, checkReplicationSchemaCompatibility, and createReplicationMetricsCollector",
+      /compactJournal/.test(js) && /checkReplicationSchemaCompatibility/.test(js) &&
+      /createReplicationMetricsCollector/.test(js));
     t.ok("the machine room says its replication is the library's, not the engine's",
       /library's, not the engine's/.test(html) && /replication\.conf/.test(html));
     t.ok("Delete the database also removes the replica's store",

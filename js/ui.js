@@ -968,9 +968,17 @@ var UI = (function () {
         }, fn: function (s) { Sim.setReplPoison(s, !s.repl.poison); } },
       { id: "act-retrydlq", label: function (s) {
           return "Retry FB_REPL_DLQ$ (" + s.repl.dlq + " quarantined)";
-        }, fn: function (s) { Sim.replRetryDlq(s); } }
+        }, fn: function (s) { Sim.replRetryDlq(s); } },
+      { id: "act-schemacheck", label: function (s) {
+          return s.repl.schemaDrift
+            ? "checkReplicationSchemaCompatibility(): remediate DDL drift"
+            : "Simulate DDL schema drift (checkReplicationSchemaCompatibility)";
+        }, fn: function (s) { Sim.replCheckSchema(s, !s.repl.schemaDrift); } }
     ],
     journal: [
+      { id: "act-compact", label: function (s) {
+          return "compactJournal() — coalesce superseded row mutations (" + (s.repl.compacted || 0) + " compacted)";
+        }, fn: function (s) { Sim.replCompactJournal(s); } },
       { id: "act-prune", label: "pruneAcked() — prune confirmed journal entries",
         fn: function (s) { Sim.replPruneAcked(s); } },
       { id: "act-slot", label: function (s) {
@@ -1310,6 +1318,7 @@ var UI = (function () {
     var el = $("repl-live");
     if (!el || !s) return;
     var r = s.repl;
+    var snap = Sim.replMetricsSnapshot ? Sim.replMetricsSnapshot(s) : null;
     var slots = "replica @ " + r.applied;
     r.slots.forEach(function (sl) { slots += ", " + sl.name + " @ " + sl.lsn; });
     el.innerHTML = "<div class='chainbox'><div class='chainhead'>" +
@@ -1317,15 +1326,21 @@ var UI = (function () {
       "<p class='fine'>Head LSN <b>" + r.generated + "</b> · replica watermark <b>" +
       r.applied + "</b> · lag <b>" + Sim.replLag(s) + "</b> · retained <b>" +
       Sim.replRetained(s) + "</b> (pruned ≤ " + r.prunedLsn + ")</p>" +
-      "<p class='fine'>Slots (FB_REPL_SLOTS$): " + slots + "</p>" +
+      "<p class='fine'>Compacted (<code>compactJournal</code>): <b>" + (r.compacted || 0) +
+      "</b> superseded row mutations (" + (r.compactions || 0) + " runs) · " +
+      "DDL guard (<code>checkReplicationSchemaCompatibility</code>): <b>" +
+      (r.schemaDrift ? "DRIFT" : "compatible") + "</b>" +
+      (r.ddlRemediated ? " (" + r.ddlRemediated + " remediated)" : "") + "</p>" +
+      "<p class='fine'>Slots (FB_REPL_SLOTS$): " + slots +
+      (snap ? " · active slots <b>" + snap.activeSlots + "</b>" : "") + "</p>" +
       "<p class='fine'>DLQ <b>" + r.dlq + "</b> (lifetime " + r.dlqTotal + ") · " +
       "promotions <b>" + r.promotions + "</b> (refused " + r.promoteRefusals + ") · " +
       "rewinds <b>" + r.rewinds + "</b> · diverged <b>" + r.diverged + "</b>" +
       (r.encrypted ? " · segments AES-256-GCM" : "") +
       (r.liveEvents ? " · live machine-room events <b>" + r.liveEvents + "</b>" : "") + "</p>" +
-      "<p class='fine'>Slots, pruning, promotion, rewind and the DLQ come from " +
-      "firebird-wasm 0.20's library-level replication; segment shipping and " +
-      "disable_on_error are Firebird's own engine replication.</p></div>";
+      "<p class='fine'>Slots, pruning, compaction, DDL compatibility guard, promotion, rewind, " +
+      "telemetry and the DLQ come from firebird-wasm 0.20.3's library-level replication; " +
+      "segment shipping and disable_on_error are Firebird's own engine replication.</p></div>";
   }
 
   function showAbout() {

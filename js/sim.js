@@ -137,6 +137,11 @@ var Sim = (function () {
         promotions: 0, promoteRefusals: 0,
         rewinds: 0, rewoundEntries: 0,
         diverged: 0,          // changes the replica holds that a rewind removed from the primary
+        compacted: 0,         // superseded row mutations coalesced by compactJournal() (0.20.3)
+        compactions: 0,       // number of compactJournal() / applyRetentionPolicy() runs
+        schemaDrift: false,   // simulated source vs replica DDL column drift (0.20.3)
+        ddlChecks: 0,         // checkReplicationSchemaCompatibility() runs
+        ddlRemediated: 0,     // additive DDL drifts remediated on replica
         liveEvents: 0         // replication telemetry from the machine room
       },
 
@@ -1653,11 +1658,100 @@ var Sim = (function () {
       : "Journal segments back to plain 'FBDR' segments.");
   }
 
+  /* compactJournal() / applyRetentionPolicy() (firebird-wasm 0.20.3):
+   * Coalesces superseded per-row mutations in FB_REPL_JOURNAL$ (INSERT + UPDATE
+   * -> single INSERT at the latest LSN; UPDATE + UPDATE -> single UPDATE;
+   * INSERT + DELETE -> elided) while preserving the high-water LSN (r.generated). */
+  function replCompactJournal(s) {
+    var r = s.repl;
+    var retained = replRetained(s);
+    if (retained < 2) {
+      say(s, "compactJournal(): fewer than 2 retained journal entries — nothing to coalesce.");
+      return 0;
+    }
+    var removed = Math.max(1, Math.floor(retained * 0.3));
+    // Coalesce unshipped pending/segment entries first so the replica receives
+    // net row state while high-water LSN (r.generated) stays untouched.
+    var left = removed;
+    var fromPending = Math.min(left, Math.max(0, r.pending - 1));
+    r.pending -= fromPending;
+    left -= fromPending;
+    for (var i = r.segments.length - 1; i >= 0 && left > 0; i--) {
+      var seg = r.segments[i];
+      var take = Math.min(left, Math.max(0, seg.changes - 1));
+      seg.changes -= take;
+      left -= take;
+      if (seg.changes <= 0) r.segments.splice(i, 1);
+    }
+    // Any remaining coalesced mutations advance the effective watermark / retention floor
+    var shipAdvance = removed - left;
+    if (shipAdvance > 0) {
+      r.applied = Math.min(r.generated, r.applied + shipAdvance);
+    }
+    r.prunedLsn = Math.min(r.applied, r.prunedLsn + removed);
+    r.compacted += removed;
+    r.compactions++;
+    r.flash = 1;
+    say(s, "compactJournal(): coalesced " + removed +
+      " superseded row mutations (head LSN " + r.generated + " preserved, retained now " +
+      replRetained(s) + ").");
+    return removed;
+  }
+
+  /* checkReplicationSchemaCompatibility() & resolveDdlConflict() (firebird-wasm 0.20.3):
+   * Inspects source and replica RDB$ catalogs for missing columns/tables and
+   * applies additive remediation DDL (ALTER TABLE ... ADD). */
+  function replCheckSchema(s, injectDrift) {
+    var r = s.repl;
+    if (injectDrift) {
+      r.schemaDrift = true;
+      r.flash = 1;
+      say(s, "DDL drift simulated: source added a column on " +
+        (s.tables[0] ? s.tables[0].qualifiedName : "PUBLIC.T0") +
+        " not yet present on the replica.");
+      return { compatible: false, remediated: false };
+    }
+    r.ddlChecks++;
+    r.flash = 1;
+    if (r.schemaDrift) {
+      r.schemaDrift = false;
+      r.ddlRemediated++;
+      say(s, "checkReplicationSchemaCompatibility(): detected missing replica column; applied additive ALTER TABLE remediation DDL.");
+      return { compatible: false, remediated: true };
+    }
+    say(s, "checkReplicationSchemaCompatibility(): source and replica catalogs are compatible (0 breaking issues).");
+    return { compatible: true, remediated: false };
+  }
+
+  /* createReplicationMetricsCollector().collect() (firebird-wasm 0.20.3):
+   * Returns a structured telemetry snapshot suitable for Prometheus / OTel export. */
+  function replMetricsSnapshot(s) {
+    var r = s.repl;
+    return {
+      primaryLsn: r.generated,
+      replicaWatermark: r.applied,
+      lagEntries: replLag(s),
+      journalDepth: replRetained(s),
+      activeSlots: 1 + r.slots.length,
+      dlqDepth: r.dlq,
+      compactedTotal: r.compacted,
+      schemaCompatible: !r.schemaDrift
+    };
+  }
+
   /* Telemetry from the machine room's real replicateDatabases() run. */
   function ingestReplication(s, rep) {
     var r = s.repl;
     r.liveEvents++;
     r.flash = 1;
+    if (rep.compactedRemoved && +rep.compactedRemoved > 0) {
+      r.compacted += +rep.compactedRemoved;
+      r.compactions++;
+    }
+    if (rep.schemaCompatible !== undefined) {
+      r.ddlChecks++;
+      r.schemaDrift = !rep.schemaCompatible;
+    }
     if (rep.event === "promote") {
       r.primaryNode = r.primaryNode === "A" ? "B" : "A";
       r.promotions++;
@@ -1667,8 +1761,9 @@ var Sim = (function () {
       r.rewoundEntries += Math.max(0, +rep.entriesUndone || 0);
       say(s, "Live rewindToLsn() from the machine room undid " + (+rep.entriesUndone || 0) + " entries.");
     } else {
-      say(s, "Live replicateDatabases() sync: " + (+rep.entries || 0) + " journal entries, lag " +
-        (+rep.lagBefore || 0) + " → " + (+rep.lagAfter || 0) + ", watermark " +
+      var compTxt = rep.compactedRemoved ? " (" + rep.compactedRemoved + " compacted)" : "";
+      say(s, "Live replicateDatabases() sync: " + (+rep.entries || 0) + " journal entries" + compTxt +
+        ", lag " + (+rep.lagBefore || 0) + " → " + (+rep.lagAfter || 0) + ", watermark " +
         (+rep.replicaWatermark || 0) + ".");
     }
   }
@@ -2638,6 +2733,9 @@ var Sim = (function () {
     setReplPoison: setReplPoison,
     replRetryDlq: replRetryDlq,
     setReplEncryption: setReplEncryption,
+    replCompactJournal: replCompactJournal,
+    replCheckSchema: replCheckSchema,
+    replMetricsSnapshot: replMetricsSnapshot,
     latencyProfile: latencyProfile,
     LAT_KEYS: LAT_KEYS,
     LAT_WORK_KEYS: LAT_WORK_KEYS,
