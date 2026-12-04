@@ -1179,7 +1179,12 @@ var Sim = (function () {
       }
     }
     if (hadDead) {
-      s.particles = s.particles.filter(function (q) { return !q.dead; });
+      // in-place compaction: no per-frame array allocation
+      var pw = 0, parr = s.particles;
+      for (var pr = 0; pr < parr.length; pr++) {
+        if (!parr[pr].dead) parr[pw++] = parr[pr];
+      }
+      parr.length = pw;
       pruneLocks(s);
       refreshMarkers(s);
     }

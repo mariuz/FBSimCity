@@ -444,7 +444,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 
 ## Part 7 — Code Review Findings & Architecture Hardening (`js/sim.js`, `js/ui.js`, `js/render.js`)
 
-### 28. [~] Deterministic PRNG seeding (`Sim.create({ seed })`), state serialization & zero-allocation hot loops — *PRNG done; zero-allocation pools pending*
+### 28. [x] Deterministic PRNG seeding (`Sim.create({ seed })`), state serialization & zero-allocation hot loops — *Completed*
 - **Code review findings in `sim.js` & `render.js`:**
   1. `sim.js` calls `Math.random()` directly in 16 places (`pickPage`,
      `pickTable`, `spawnQuery`, `arrive`), making exact bug reproduction and

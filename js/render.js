@@ -628,8 +628,36 @@ var Render = (function () {
     return ka - kb;
   }
 
+  // Drawable pool: the render loop reuses the same objects and list every
+  // frame instead of allocating hundreds of literals at 60 Hz.
+  var drawPool = [], drawPoolN = 0, drawList = [];
+
+  function box(key, x, y, w, d, h, color, glow, b) {
+    var o = drawPool[drawPoolN];
+    if (!o) { o = drawPool[drawPoolN] = {}; }
+    drawPoolN++;
+    o.key = key; o.type = "box";
+    o.x = x; o.y = y; o.w = w; o.d = d; o.h = h; o.color = color; o.glow = glow; o.b = b;
+    o.mvcc = false; o.towerIdx = -1; o.table = null; o.q = null;
+    o.xMin = x; o.xMax = x + w; o.yMin = y; o.yMax = y + d;
+    return o;
+  }
+
+  function partDrawable(q) {
+    var o = drawPool[drawPoolN];
+    if (!o) { o = drawPool[drawPoolN] = {}; }
+    drawPoolN++;
+    o.key = q.x + q.y + 0.01; o.type = "particle"; o.q = q;
+    o.mvcc = false; o.table = null; o.b = null;
+    o.xMin = q.x - 0.05; o.xMax = q.x + 0.05;
+    o.yMin = q.y - 0.05; o.yMax = q.y + 0.05;
+    return o;
+  }
+
   function collectDrawables(s, hoverId, selectedId, time) {
-    var list = [];
+    var list = drawList;
+    list.length = 0;
+    drawPoolN = 0;
     FB.buildings.forEach(function (b) {
       if (b.id === "cache" || b.id === "pio" || b.id === "mvcc" ||
           b.id === "delta" || b.id === "replica") return;
@@ -650,11 +678,7 @@ var Render = (function () {
       if (b.id === "replicator" && s.repl.disabled) {
         glow = Math.max(glow, pulse(time, 6));
       }
-      list.push(boundsOf({
-        key: b.x + b.w + b.y + b.d, type: "box",
-        x: b.x, y: b.y, w: b.w, d: b.d, h: b.h, color: b.color,
-        glow: glow, b: b
-      }));
+      list.push(box(b.x + b.w + b.y + b.d, b.x, b.y, b.w, b.d, b.h, b.color, glow, b));
     });
     // MVCC towers
     var m = FB.byId.mvcc;
@@ -669,12 +693,9 @@ var Render = (function () {
             (selectedId === "mvcc" && (selectedTower === i || selectedTower === null))) {
           tGlow = 1;
         }
-        list.push(boundsOf({
-          key: tx + 1.3 + ty + 1.3, type: "box",
-          x: tx, y: ty, w: 1.3, d: 1.3, h: h,
-          color: towerColor(t.versions),
-          glow: tGlow, b: m, mvcc: true, towerIdx: i, table: t
-        }));
+        var tw = box(tx + 1.3 + ty + 1.3, tx, ty, 1.3, 1.3, h, towerColor(t.versions), tGlow, m);
+        tw.mvcc = true; tw.towerIdx = i; tw.table = t;
+        list.push(tw);
       }
     }
     // sweep truck(s) (Firebird 5.0 ParallelWorkers = 1..4)
@@ -696,17 +717,14 @@ var Render = (function () {
           tx2 = m.x + 1 + (m.w - 2) * (0.5 + 0.5 * Math.sin((q + wi * 0.25) * Math.PI * 4));
           ty2 = bandY + bandH * q;
         }
-        list.push(boundsOf({
-          key: tx2 + ty2 + 0.8 + wi * 0.01, type: "box",
-          x: tx2, y: ty2, w: 0.9, d: 0.6, h: 0.55,
-          color: truckColors[wi % truckColors.length], glow: 0.85, b: null
-        }));
+        list.push(box(tx2 + ty2 + 0.8 + wi * 0.01, tx2, ty2, 0.9, 0.6, 0.55,
+          truckColors[wi % truckColors.length], 0.85, null));
       }
     }
     // particles
-    s.particles.forEach(function (q) {
-      list.push(boundsOf({ key: q.x + q.y + 0.01, type: "particle", q: q }));
-    });
+    for (var pi2 = 0; pi2 < s.particles.length; pi2++) {
+      list.push(partDrawable(s.particles[pi2]));
+    }
     list.sort(function (a, b2) { return a.key - b2.key; });
     // Topological insertion pass: ensure any drawable strictly in front of an
     // elongated box along X or Y is ordered after that box.
