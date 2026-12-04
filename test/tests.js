@@ -389,6 +389,22 @@
       "dlqTotal=" + dq.repl.dlqTotal + ", applied=" + dq.repl.applied);
     t.ok("retryDlq() drains the quarantine", Sim.replRetryDlq(dq) > 0 && dq.repl.dlq === 0);
 
+    // seeded PRNG: the same seed replays the same city
+    var sa = Sim.create({ seed: 42 }), sb = Sim.create({ seed: 42 }), sc2 = Sim.create({ seed: 43 });
+    [sa, sb, sc2].forEach(function (x) { x.queryRate = 10; x.updateRatio = 0.5; run(x, 20); });
+    t.ok("the same seed reproduces the same run exactly",
+      sa.done === sb.done && sa.completed === sb.completed && sa.totalVersions === sb.totalVersions &&
+      sa.repl.generated === sb.repl.generated && sa.rngState === sb.rngState,
+      "completed " + sa.completed + " vs " + sb.completed);
+    t.ok("a different seed produces a different run",
+      sa.rngState !== sc2.rngState || sa.completed !== sc2.completed);
+    t.ok("an unseeded sim picks its own seed and records it",
+      typeof Sim.create().seed === "number" && Sim.create({ seed: 7 }).seed === 7 &&
+      Sim.create({ seed: 7 }).seedPinned === true && Sim.create().seedPinned === false);
+    var rr = Sim.create({ seed: 1 }), rv = [];
+    for (var ri2 = 0; ri2 < 1000; ri2++) rv.push(Sim.rnd(rr));
+    t.ok("rnd() stays inside [0, 1) and is not constant",
+      rv.every(function (v) { return v >= 0 && v < 1; }) && new Set(rv).size > 990);
     var live = Sim.create();
     Sim.ingestTelemetry(live, { replication: { event: "sync", entries: 4, lagBefore: 4, lagAfter: 0, replicaWatermark: 4, compactedRemoved: 1, schemaCompatible: true } });
     Sim.ingestTelemetry(live, { replication: { event: "promote", finalWatermark: 4 } });

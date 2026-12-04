@@ -579,6 +579,7 @@ var UI = (function () {
       parts.push("dock=latency");
     }
     if (st && st.backup && st.backup.locked) parts.push("lock=1");
+    if (st && st.seedPinned) parts.push("seed=" + st.seed);
     if (st) {
       var defRate = (sc && SCENARIOS[sc]) ? SCENARIOS[sc].set.rate : 6;
       var defWrites = (sc && SCENARIOS[sc]) ? SCENARIOS[sc].set.writes : 35;

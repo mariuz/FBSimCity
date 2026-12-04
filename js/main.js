@@ -4,7 +4,9 @@
 
   var canvas = document.getElementById("city");
   var ctx = canvas.getContext("2d");
-  var sim = Sim.create();
+  var seedParam = null;
+  try { seedParam = new URLSearchParams(location.search).get("seed"); } catch (e) { }
+  var sim = Sim.create(seedParam !== null ? { seed: seedParam } : undefined);
 
   // single source of truth for camera range — zoom-related disorientation
   // has one set of numbers to blame

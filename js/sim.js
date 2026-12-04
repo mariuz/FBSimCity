@@ -12,8 +12,31 @@ var Sim = (function () {
   var TABLE_COUNT = 12;      // version towers
   var MAX_CHAIN = 26;        // display cap for a version chain
 
-  function create() {
+  /* Seedable PRNG (mulberry32). The generator state lives on the sim
+   * (s.rngState) so a run is reproducible from s.seed and the state
+   * serialises with everything else. */
+  function seedOf(v) {
+    var n = Number(v);
+    if (v === undefined || v === null || v === "" || !isFinite(n)) {
+      return (Math.random() * 4294967296) >>> 0;
+    }
+    return n >>> 0;
+  }
+
+  function rnd(s) {
+    s.rngState = (s.rngState + 0x6D2B79F5) >>> 0;
+    var t = s.rngState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  function create(opts) {
+    var seed = seedOf(opts && opts.seed);
     var s = {
+      seed: seed,            // reproduce a run with ?seed=<n>
+      seedPinned: !!(opts && opts.seed !== undefined && opts.seed !== null && opts.seed !== ""),
+      rngState: seed,
       // tunables (bound to UI)
       queryRate: 6,          // queries / second
       updateRatio: 0.35,     // fraction of queries that write
@@ -292,20 +315,20 @@ var Sim = (function () {
   // real OLTP database. Default cache (64) covers the hot set; shrink it
   // below HOT_SET and the plaza starts thrashing.
   var HOT_SET = 40;
-  function pickPage() {
-    if (Math.random() < 0.88) return Math.floor(Math.random() * HOT_SET);
-    return HOT_SET + Math.floor(Math.random() * (PAGE_SPACE - HOT_SET));
+  function pickPage(s) {
+    if (rnd(s) < 0.88) return Math.floor(rnd(s) * HOT_SET);
+    return HOT_SET + Math.floor(rnd(s) * (PAGE_SPACE - HOT_SET));
   }
 
   /* returns true on hit; on miss the page is faulted in (LRU eviction) */
   function cacheAccess(s, isWrite, attachment) {
-    var page = pickPage();
+    var page = pickPage(s);
     var startIdx = 0, endIdx = s.cache.length, i;
     if (s.serverMode !== "super" && s.cache.length >= 4) {
       var parts = 4;
       var att = (attachment !== undefined && attachment !== null)
         ? (attachment % parts)
-        : Math.floor(Math.random() * parts);
+        : Math.floor(rnd(s) * parts);
       var partSize = Math.floor(s.cache.length / parts);
       startIdx = att * partSize;
       endIdx = (att === parts - 1) ? s.cache.length : (startIdx + partSize);
@@ -488,7 +511,7 @@ var Sim = (function () {
     // - "combined": flags for background GC, and purges inline when chains grow.
     if (holder(s) !== null) return false;
     var idx = (tableIdx !== undefined && tableIdx !== null)
-      ? tableIdx : Math.floor(Math.random() * TABLE_COUNT);
+      ? tableIdx : Math.floor(rnd(s) * TABLE_COUNT);
     var t = s.tables[idx];
     if (!(t.versions > 1 && t.chain[0] < s.ost)) return false;
 
@@ -498,7 +521,7 @@ var Sim = (function () {
     }
     if (s.gcPolicy === "combined") {
       t.gcFlag = true;
-      if (t.versions < 4 && Math.random() >= 0.35) return false;
+      if (t.versions < 4 && rnd(s) >= 0.35) return false;
     }
 
     t.chain.shift();
@@ -565,11 +588,11 @@ var Sim = (function () {
 
   /* Hot-table skew: in OLTP workloads, a few hot tables (0..2) receive the
    * majority of concurrent writes, where lock queues and deadlocks form. */
-  function pickTable(isWrite) {
-    if (isWrite && Math.random() < 0.68) {
-      return Math.floor(Math.random() * 3);
+  function pickTable(s, isWrite) {
+    if (isWrite && rnd(s) < 0.68) {
+      return Math.floor(rnd(s) * 3);
     }
-    return Math.floor(Math.random() * TABLE_COUNT);
+    return Math.floor(rnd(s) * TABLE_COUNT);
   }
 
   function pruneLocks(s) {
@@ -663,14 +686,14 @@ var Sim = (function () {
   }
 
   function spawnQuery(s, traced) {
-    var isUpdate = traced ? true : Math.random() < s.updateRatio;
-    var reads = traced ? 2 : 1 + Math.floor(Math.random() * 3);
-    var tableIdx = pickTable(isUpdate);
-    var firstTable = (isUpdate && !traced && Math.random() < 0.65)
-      ? ((tableIdx + 1 + Math.floor(Math.random() * 2)) % 3)
+    var isUpdate = traced ? true : rnd(s) < s.updateRatio;
+    var reads = traced ? 2 : 1 + Math.floor(rnd(s) * 3);
+    var tableIdx = pickTable(s, isUpdate);
+    var firstTable = (isUpdate && !traced && rnd(s) < 0.65)
+      ? ((tableIdx + 1 + Math.floor(rnd(s) * 2)) % 3)
       : tableIdx;
     var stmtCached = !traced && s.stmtCacheRatio > 0 &&
-      Math.random() < s.stmtCacheRatio;
+      rnd(s) < s.stmtCacheRatio;
     var path;
     if (stmtCached) {
       s.stmtCacheHits++;
@@ -707,16 +730,16 @@ var Sim = (function () {
     var q = {
       x: FB.stations.harbor.x, y: FB.stations.harbor.y,
       path: path, idx: 0, dwell: 0.05,
-      speed: traced ? 8 : 12 + Math.random() * 5,
+      speed: traced ? 8 : 12 + rnd(s) * 5,
       kind: isUpdate ? "update" : "select",
-      attachment: Math.floor(Math.random() * 4),
+      attachment: Math.floor(rnd(s) * 4),
       table: tableIdx,
       firstTable: firstTable,
       stmtCached: stmtCached,
-      needsPlan: !isUpdate && Math.random() < 0.55,
+      needsPlan: !isUpdate && rnd(s) < 0.55,
       planApplied: false,
       plan: isUpdate ? "INDEX+UPD" : "NATURAL",
-      isCursor: !isUpdate && !traced && Math.random() < 0.22,
+      isCursor: !isUpdate && !traced && rnd(s) < 0.22,
       locksHeld: [],
       waitingOn: -1,
       hadLockWait: false,
@@ -886,7 +909,7 @@ var Sim = (function () {
         }
         if (cacheAccess(s, false, q.attachment)) {
           if (q.traced) s.traceNote = "hit";
-          if (Math.random() < 0.35) coopGC(s, q.table);
+          if (rnd(s) < 0.35) coopGC(s, q.table);
         } else {
           if (q.traced) s.traceNote = "miss";
           // miss: detour down to the database file and back
@@ -894,9 +917,9 @@ var Sim = (function () {
         }
         break;
       case "rversion": {
-        var rt = s.tables[q.table !== undefined ? q.table : Math.floor(Math.random() * TABLE_COUNT)];
+        var rt = s.tables[q.table !== undefined ? q.table : Math.floor(rnd(s) * TABLE_COUNT)];
         chaseVersionChain(s, q, rt);
-        if (Math.random() < 0.65) coopGC(s, q.table, q);
+        if (rnd(s) < 0.65) coopGC(s, q.table, q);
         if (q.isCursor) {
           spawnBatchParticle(s, q);
         }
@@ -908,7 +931,7 @@ var Sim = (function () {
       case "wpage": {
         var wHit = cacheAccess(s, true, q.attachment);
         if (q.traced) s.traceNote = wHit ? "hit" : "miss";
-        if (!q.traced && Math.random() < 0.12) {
+        if (!q.traced && rnd(s) < 0.12) {
           s.blobSegments++;
           s.blobFlash = 1;
         }
@@ -922,7 +945,7 @@ var Sim = (function () {
         s.blobSegments += (q.blobSegCount || 3);
         s.blobFlash = 1;
         s.diskFlash = 1;
-        s.diskPos = 0.84 + Math.random() * 0.14;
+        s.diskPos = 0.84 + rnd(s) * 0.14;
         if (q.kind === "update") {
           s.pageWrites += (q.blobSegCount || 3);
         }
@@ -937,13 +960,13 @@ var Sim = (function () {
         s.sorts++;
         s.sortFlash = 1;
         s.sortRuns = Math.min(8, s.sortRuns + 2);
-        var need = 8 + Math.floor(Math.random() * 90);
+        var need = 8 + Math.floor(rnd(s) * 90);
         if (need > s.tempCacheLimit) {
           s.sortSpills++;
           s.sortSpillFlash = 1;
           q.dwell += 0.35 + (need - s.tempCacheLimit) / 120;
           s.diskFlash = 1;
-          s.diskPos = Math.random();
+          s.diskPos = rnd(s);
           if (q.traced) s.traceNote = "spill";
         } else if (q.traced) {
           s.traceNote = "inmemory";
@@ -1016,14 +1039,14 @@ var Sim = (function () {
         break;
       }
       case "version": {
-        var t = s.tables[q.table !== undefined ? q.table : Math.floor(Math.random() * TABLE_COUNT)];
+        var t = s.tables[q.table !== undefined ? q.table : Math.floor(rnd(s) * TABLE_COUNT)];
         // Check whether a concurrent writer committed a newer version on this
         // table after our snapshot started (t.lastCommitCn > q.startCn).
         if (!q.traced && t.lastCommitCn > q.startCn) {
           if (s.isolationMode === "snapshot") {
             // SNAPSHOT (CONCURRENCY): cannot overwrite a version committed
             // after our transaction snapshot began (isc_update_conflict).
-            if (q.hadLockWait || Math.random() < 0.45) {
+            if (q.hadLockWait || rnd(s) < 0.45) {
               s.updateConflicts++;
               say(s, "Update conflict on T" + q.table + ": txn " + q.txn +
                 " rolled back (committed CN " + t.lastCommitCn +
@@ -1054,7 +1077,7 @@ var Sim = (function () {
         // Firebird does not recompute RDB$STATISTICS automatically on every
         // write; heavy modifications drift cached selectivity until SET STATISTICS.
         t.statDrift = Math.min(0.85, +(t.statDrift + 0.015).toFixed(4));
-        if (Math.random() < 0.28) {
+        if (rnd(s) < 0.28) {
           s.btrFlash = Math.max(s.btrFlash, 0.75);
           s.btrSplitFlash = 1;
           s.btrLeaf = (q.table !== undefined ? q.table : 0) % 4;
@@ -1063,7 +1086,7 @@ var Sim = (function () {
         break;
       }
       case "commit":
-        if (!q.traced && Math.random() < 0.08) {
+        if (!q.traced && rnd(s) < 0.08) {
           // Statement abort / client ROLLBACK: the version written at VIO
           // remains on the chain as dead baggage and the TIP marks this
           // transaction rolled back, pinning the OIT until sweep runs.
@@ -1516,7 +1539,7 @@ var Sim = (function () {
         // onApplyError: 'dlq' — a rejected row is quarantined and the
         // watermark moves past it, so one poison row never stalls the stream
         var bad = 0;
-        for (var pi = 0; pi < take; pi++) if (Math.random() < 0.12) bad++;
+        for (var pi = 0; pi < take; pi++) if (rnd(s) < 0.12) bad++;
         r.dlq += bad;
         r.dlqTotal += bad;
       }
@@ -1829,7 +1852,7 @@ var Sim = (function () {
     if (!b.gbakActive) return;
     b.gbakProgress += dt / 12; // a 12-second dump
     // reading every page of the database evicts the working set as it goes
-    if (Math.random() < dt * 6) cacheAccess(s, false);
+    if (rnd(s) < dt * 6) cacheAccess(s, false);
     if (b.gbakProgress >= 1) {
       b.gbakActive = false;
       b.gbakProgress = 0;
@@ -1863,7 +1886,7 @@ var Sim = (function () {
       b.nbProgress += dt / (b.nbLevel === 0 ? 8 : 3);
       if (b.nbProgress >= 1) {
         var pages = b.nbLevel === 0 ? PAGE_SPACE
-          : Math.max(1, Math.round(b.deltaPages + 20 + Math.random() * 40));
+          : Math.max(1, Math.round(b.deltaPages + 20 + rnd(s) * 40));
         b.levels = b.levels.filter(function (l) { return l.level < b.nbLevel; });
         b.levels.push({ level: b.nbLevel, at: Math.round(s.time), pages: pages });
         b.nbActive = false;
@@ -1876,9 +1899,9 @@ var Sim = (function () {
     if (b.merging) {
       b.mergeProgress += dt / 2.5;
       b.deltaPages = Math.round(b.mergeFrom * (1 - Math.min(1, b.mergeProgress)));
-      if (b.deltaPages > 0 && Math.random() < dt * 8) {
+      if (b.deltaPages > 0 && rnd(s) < dt * 8) {
         s.diskFlash = 1;
-        s.diskPos = Math.random();
+        s.diskPos = rnd(s);
       }
       if (b.mergeProgress >= 1) {
         b.merging = false;
@@ -2203,7 +2226,7 @@ var Sim = (function () {
     }
     var tblMatch = planStr.match(/Table\s+(?:"[^"]+"\.)?"([^"]+)"/i) ||
                    sqlStr.match(/\b(?:from|into|update)\s+(?:"?[a-z0-9_$]+"?\.)?"?([a-z0-9_$]+)"?/i);
-    var tableIdx = pickTable(isUpdate);
+    var tableIdx = pickTable(s, isUpdate);
     if (tblMatch && tblMatch[1]) {
       var h = 0, tName = tblMatch[1].toUpperCase();
       for (var ci = 0; ci < tName.length; ci++) h = (h * 31 + tName.charCodeAt(ci)) % TABLE_COUNT;
@@ -2254,7 +2277,7 @@ var Sim = (function () {
       path: path, idx: 0, dwell: 0.05,
       speed: 13,
       kind: isUpdate ? "update" : "select",
-      attachment: Math.floor(Math.random() * 4),
+      attachment: Math.floor(rnd(s) * 4),
       table: tableIdx,
       firstTable: tableIdx,
       stmtCached: false,
@@ -2344,7 +2367,7 @@ var Sim = (function () {
    * while streaming a train of batch-fetch packets back through Y-Valve -> Harbor. */
   function spawnCursorStream(s, batches) {
     var nBatches = Math.max(1, Math.min(8, +batches || 3));
-    var tableIdx = Math.floor(Math.random() * 8);
+    var tableIdx = Math.floor(rnd(s) * 8);
     var path = [
       wp("harbor", 0.04),
       wp("yvalve", 0.06, "stmtcache"),
@@ -2367,7 +2390,7 @@ var Sim = (function () {
       kind: "select",
       isCursor: true,
       cursorBatches: nBatches,
-      attachment: Math.floor(Math.random() * 4),
+      attachment: Math.floor(rnd(s) * 4),
       table: tableIdx,
       firstTable: tableIdx,
       stmtCached: true,
@@ -2403,7 +2426,7 @@ var Sim = (function () {
   function spawnBlobStream(s, isWrite, segments) {
     var writeMode = isWrite !== false;
     var nSegs = Math.max(1, Math.min(12, +segments || 4));
-    var tableIdx = Math.floor(Math.random() * TABLE_COUNT);
+    var tableIdx = Math.floor(rnd(s) * TABLE_COUNT);
     var path = [
       wp("harbor", 0.04),
       wp("yvalve", 0.06, "stmtcache"),
@@ -2429,7 +2452,7 @@ var Sim = (function () {
       kind: writeMode ? "update" : "select",
       isBlob: true,
       blobSegCount: nSegs,
-      attachment: Math.floor(Math.random() * 4),
+      attachment: Math.floor(rnd(s) * 4),
       table: tableIdx,
       firstTable: tableIdx,
       stmtCached: true,
@@ -2487,7 +2510,7 @@ var Sim = (function () {
     var added = 0;
     for (var i = 0; i < n; i++) {
       if (s.writeQueue.length >= 24) break;
-      var tbl = pickTable(true);
+      var tbl = pickTable(s, true);
       s.writeQueue.push({
         table: tbl,
         preimageVersion: s.tables[tbl] ? s.tables[tbl].versions : 1,
@@ -2686,6 +2709,7 @@ var Sim = (function () {
 
   return {
     create: create,
+    rnd: rnd,
     tick: tick,
     warm: warm,
     setCacheSize: setCacheSize,
