@@ -1613,6 +1613,11 @@
       /vendor\/three\.webgpu\.min\.js/.test(rsrc || "") && !/https?:\/\//.test(rsrc || ""));
     t.ok("a failed 3D init resolves to null so Canvas2D keeps running",
       /\.catch\(function \(err\)/.test(rsrc || "") && /return null;/.test(rsrc || ""));
+    t.ok("the 3D layer instances boxes and particles instead of one mesh each",
+      /new THREE\.InstancedMesh\(/.test(rsrc || "") && !/new THREE\.Mesh\(/.test(rsrc || "") &&
+      /MAX_PARTICLES\s*=\s*\d{4,}/.test(rsrc || ""));
+    t.ok("the 3D frame loop writes into typed arrays and allocates no per-frame objects",
+      /function put\(mesh,/.test(rsrc || "") && !/\.push\(|\.map\(|\.filter\(/.test((rsrc.split("function draw(")[1] || "").split("function init(")[0]));
     t.ok("the 3D camera uses the 2D projection constants, not its own",
       /api\.TW,\s*api\.TH,\s*api\.TZ/.test(rsrc || ""));
   }

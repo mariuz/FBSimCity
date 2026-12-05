@@ -438,7 +438,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 - **Not yet:** one mesh per slab and particle (item 26 moves these to
   `InstancedMesh`); no glow, bloom or shadows (item 27); particle trails stay
   2D-only.
-### 26. GPU-instanced version slabs, cache buffers, and particles (`THREE.InstancedMesh` + WebGPU storage buffers)
+### 26. [x] GPU-instanced version slabs, cache buffers, and particles (`THREE.InstancedMesh` + WebGPU storage buffers) — *Completed (cache plaza stays 2D)*
 - **Today in `render.js`:** Every cache slot (`128`), version slab (`12 × 26`),
   and particle (`300`) issues separate CPU path calls every frame.
 - **Improvement:**
@@ -448,6 +448,18 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
     `5,000+` concurrent particles at `120 fps` with zero per-frame garbage
     allocation.
 
+- **Completed:** in `?renderer=webgpu` mode every box (buildings, tower plinths
+  and each record-version slab) is one `InstancedMesh` (capacity 2048) and each
+  particle shape (circle, diamond, X-burst) is another (6000 each), so a frame
+  is four draw calls however many slabs and queries exist. Per-instance
+  matrices and colours are written straight into the typed arrays — no
+  per-frame objects — and face shading is baked into the box geometry as vertex
+  colours so one material serves every colour. Verified at 5,000 simultaneous
+  particles with nothing dropped. (Timing was measured on a software GL
+  rasteriser only, so there is no fps claim here.)
+- **Not done:** the Page Cache Plaza slots and Database File page cells are
+  still drawn by the 2D ground pass; moving them to 3D means splitting that
+  pass and is left for a later item.
 ### 27. TSL (Three.js Shading Language) procedural shaders, soft shadows & emissive bloom
 - **Improvement:**
   - Use Three.js Node Material / TSL shaders for:
