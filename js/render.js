@@ -1127,6 +1127,30 @@ var Render = (function () {
     }
   }
 
+  /* ---- pluggable backend ----------------------------------------------
+   * "canvas2d" draws everything with the 2D context (the default, and the
+   * fallback). "webgpu" hands buildings, towers and particles to the Three.js
+   * layer (js/render-webgpu.js) and draws the roof micro-visualisations and
+   * labels on a transparent overlay canvas above it. Both use proj(), so
+   * pick() and pickTower() are identical in either mode. */
+  var backendName = "canvas2d";
+  var adapter3d = null;
+  var overlayCtx = null;
+  var overlaySize = { w: 0, h: 0 };
+
+  function setBackend(name, adapter, overlay) {
+    if (name === "webgpu" && adapter && adapter.isReady && adapter.isReady() && overlay) {
+      adapter3d = adapter;
+      overlayCtx = overlay;
+      backendName = "webgpu";
+    } else {
+      adapter3d = null;
+      overlayCtx = null;
+      backendName = "canvas2d";
+    }
+    return backendName;
+  }
+
   function draw(ctx, cam, s, cw, ch, hoverId, selectedId, time) {
     lastSim = s;
     drawGround(ctx, cam, cw, ch, s);
@@ -1136,6 +1160,20 @@ var Render = (function () {
     drawCachePlaza(ctx, cam, s);
     drawJournal(ctx, cam, s);
     var list = collectDrawables(s, hoverId, selectedId, time);
+    if (backendName === "webgpu" && adapter3d && overlayCtx) {
+      adapter3d.draw(cam, list, s, {
+        TW: TW, TH: TH, TZ: TZ, slabColor: slabColor,
+        PHASE_COLORS: PHASE_COLORS, particleShape: particleShape
+      });
+      var oc = overlayCtx;
+      oc.save();
+      oc.setTransform(1, 0, 0, 1, 0, 0);
+      oc.clearRect(0, 0, oc.canvas.width, oc.canvas.height);
+      oc.restore();
+      drawSubsystems(oc, cam, s, time);
+      drawLabels(oc, cam, s, hoverId, selectedId, time);
+      return;
+    }
     for (var i = 0; i < list.length; i++) {
       var d = list[i];
       if (d.type === "box") {
@@ -1154,6 +1192,8 @@ var Render = (function () {
 
   return {
     draw: draw, pick: pick, pickTower: pickTower,
+    setBackend: setBackend,
+    getBackend: function () { return backendName; },
     pointInPoly: pointInPoly, hitBox: hitBox,
     slabColor: slabColor,
     particleShape: particleShape, isoCompare: isoCompare,

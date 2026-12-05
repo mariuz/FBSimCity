@@ -406,7 +406,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 
 ## Part 6 — Next-Gen 3D Rendering: Three.js & WebGPU (`js/render-webgpu.js`, `js/render.js`)
 
-### 25. Pluggable Three.js `WebGPURenderer` backend with seamless WebGL2 / Canvas2D fallback
+### 25. [x] Pluggable Three.js `WebGPURenderer` backend with seamless WebGL2 / Canvas2D fallback — *Completed*
 - **Today in `render.js`:** The entire city is drawn in immediate-mode 2D
   Canvas (`ctx.beginPath` / `ctx.fill` per prism face), which limits lighting,
   shadows, and high-entity counts.
@@ -419,6 +419,25 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
     `Render.TH = 10`, `Render.TZ = 14`) 1:1 so `Camera`, `Render.pick`, and
     `Render.pickTower` coordinates stay identical across 2D and 3D modes.
 
+- **Completed:** opt-in with `?renderer=webgpu`; the default page is unchanged
+  and still makes no network calls. `Render.setBackend("webgpu" | "canvas2d")`
+  switches backends; [`js/render-webgpu.js`](../js/render-webgpu.js) lazy-loads
+  a vendored, minified Three.js bundle (`js/vendor/three.webgpu.min.js`, built
+  from three r187 with esbuild, MIT licence alongside) and uses
+  `WebGPURenderer`, which falls back to its WebGL 2 backend by itself. If the
+  bundle cannot load or initialise, `Render3D.init()` resolves to `null` and
+  Canvas2D keeps running.
+- **Layers:** `#city` (2D ground and pits) → `#city-3d` (buildings, version
+  towers and particles) → `#city-overlay` (roof micro-visualisations and
+  labels). Only `#city` takes pointer events, so `Render.pick()` and
+  `Render.pickTower()` are untouched.
+- **1:1 projection:** the 3D camera's view matrix *is* `Render.proj()`
+  (`TW = 24`, `TH = 12`, `TZ = 16`, read from the 2D renderer rather than
+  duplicated) with depth `wx + wy + wz`, so the depth buffer orders geometry
+  exactly like the painter's algorithm. Verified against Canvas2D screenshots.
+- **Not yet:** one mesh per slab and particle (item 26 moves these to
+  `InstancedMesh`); no glow, bloom or shadows (item 27); particle trails stay
+  2D-only.
 ### 26. GPU-instanced version slabs, cache buffers, and particles (`THREE.InstancedMesh` + WebGPU storage buffers)
 - **Today in `render.js`:** Every cache slot (`128`), version slab (`12 × 26`),
   and particle (`300`) issues separate CPU path calls every frame.

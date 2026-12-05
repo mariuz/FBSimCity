@@ -17,6 +17,17 @@ html, body {
   cursor: grab;
 }
 
+/* optional 3D renderer layers (?renderer=webgpu): same box as #city, never
+   take pointer events so picking keeps going through #city */
+canvas.layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+canvas.layer.hidden { display: none; }
+
 /* ---- top bar ---- */
 #topbar {
   position: fixed;

@@ -20,10 +20,38 @@
   var lastX = 0, lastY = 0;
   var dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+  // optional 3D layers (?renderer=webgpu): see js/render-webgpu.js
+  var canvas3d = document.getElementById("city-3d");
+  var overlay = document.getElementById("city-overlay");
+  var overlayCtx = overlay ? overlay.getContext("2d") : null;
+  var want3d = false;
+  try { want3d = new URLSearchParams(location.search).get("renderer") === "webgpu"; } catch (e) { }
+
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(canvas.clientWidth * dpr);
     canvas.height = Math.floor(canvas.clientHeight * dpr);
+    if (overlay) {
+      overlay.width = canvas.width;
+      overlay.height = canvas.height;
+    }
+    if (typeof Render3D !== "undefined" && Render3D.isReady()) {
+      Render3D.resize(canvas.clientWidth, canvas.clientHeight, dpr);
+    }
+  }
+
+  // Backend choice: Canvas2D unless the visitor opted in and the 3D layer
+  // came up. Any failure leaves Canvas2D running, so this never blocks boot.
+  function enable3d() {
+    if (!want3d || !canvas3d || !overlayCtx || typeof Render3D === "undefined") return;
+    Render3D.init(canvas3d, canvas.clientWidth, canvas.clientHeight, dpr).then(function (kind) {
+      if (!kind) return;
+      canvas3d.classList.remove("hidden");
+      overlay.classList.remove("hidden");
+      resize();
+      Render.setBackend("webgpu", Render3D, overlayCtx);
+      document.body.dataset.renderer = kind;
+    });
   }
 
   function fitCamera() {
@@ -252,6 +280,7 @@
     if (!cam.target) clampCamera();
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (overlayCtx) overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     Render.draw(ctx, cam, sim, canvas.clientWidth, canvas.clientHeight,
       hoverId, selectedId, now / 1000);
 
@@ -293,6 +322,7 @@
   UI.init(sim, focusOn);
   resize();
   fitCamera();
+  enable3d();
 
   // The city is never empty on load: 25 model seconds before the first frame.
   Sim.warm(sim, WARM_SECONDS);

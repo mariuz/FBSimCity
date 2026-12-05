@@ -227,6 +227,13 @@ python -m http.server 8000
 
 then open <http://localhost:8000/>.
 
+Optional 3D renderer: add `?renderer=webgpu` to use a Three.js
+`WebGPURenderer` backend (falling back to WebGL 2, and to the 2D canvas if
+neither starts). It is experimental, lazy-loaded from the vendored
+`js/vendor/three.webgpu.min.js` (three r187, MIT), and never touched unless
+you ask for it, so the default page still has no dependencies and makes no
+network calls.
+
 ## Code layout
 
 - `js/data.js` — the world: buildings, districts, descriptions (from the

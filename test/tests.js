@@ -1562,6 +1562,60 @@
       /'\/electric-firebird\//.test(js));
   }
 
+  // ---- 9. pluggable renderer backend (roadmap item 25) -----------------
+  //
+  // The Three.js layer is opt-in. These tests pin the two promises that make
+  // that safe: the default page never loads or contacts anything extra, and
+  // an unavailable 3D layer always leaves the Canvas2D renderer in charge.
+
+  function testRenderBackend(rsrc, msrc, indexSrc) {
+    t.ok("Canvas2D is the default backend", Render.getBackend() === "canvas2d");
+    t.ok("Render3D is not ready until init() succeeds",
+      typeof Render3D === "object" && Render3D.isReady() === false);
+    t.ok("an unknown or unready backend falls back to Canvas2D",
+      Render.setBackend("webgpu") === "canvas2d" &&
+      Render.setBackend("webgpu", { isReady: function () { return false; } }, {}) === "canvas2d" &&
+      Render.setBackend("nonsense") === "canvas2d");
+
+    // a ready adapter takes buildings/towers/particles; the overlay gets the rest
+    var calls = [];
+    var fake = {
+      isReady: function () { return true; },
+      draw: function (cam, list, s, api) {
+        calls.push({ n: list.length, tw: api.TW, th: api.TH, tz: api.TZ });
+      }
+    };
+    var c2 = document.createElement("canvas"), o2 = document.createElement("canvas");
+    c2.width = o2.width = 800; c2.height = o2.height = 500;
+    var bs = Sim.create({ seed: 5 });
+    Sim.warm(bs, 8);
+    var bcam = { ox: 400, oy: 80, zoom: 1, target: null };
+    t.ok("setBackend accepts a ready adapter and an overlay context",
+      Render.setBackend("webgpu", fake, o2.getContext("2d")) === "webgpu" &&
+      Render.getBackend() === "webgpu");
+    try {
+      Render.draw(c2.getContext("2d"), bcam, bs, 800, 500, null, null, 1);
+    } finally {
+      Render.setBackend("canvas2d");
+    }
+    t.ok("in webgpu mode draw() hands the drawables to the adapter with the shared projection",
+      calls.length === 1 && calls[0].n >= FB.buildings.length &&
+      calls[0].tw === Render.TW && calls[0].th === Render.TH && calls[0].tz === Render.TZ,
+      JSON.stringify(calls));
+    t.ok("picking does not depend on the backend (same proj, same hit)",
+      Render.pick(bcam, 400, 200, bs) === (Render.setBackend("canvas2d"), Render.pick(bcam, 400, 200, bs)));
+
+    t.ok("the default page loads nothing from vendor/ or any CDN",
+      !/vendor\/|three(\.|@)|unpkg|jsdelivr|cdnjs/i.test(indexSrc || ""));
+    t.ok("the 3D layer starts only on ?renderer=webgpu",
+      /get\("renderer"\)\s*===\s*"webgpu"/.test(msrc || "") && /want3d/.test(msrc || ""));
+    t.ok("render-webgpu.js imports only the vendored same-origin bundle",
+      /vendor\/three\.webgpu\.min\.js/.test(rsrc || "") && !/https?:\/\//.test(rsrc || ""));
+    t.ok("a failed 3D init resolves to null so Canvas2D keeps running",
+      /\.catch\(function \(err\)/.test(rsrc || "") && /return null;/.test(rsrc || ""));
+    t.ok("the 3D camera uses the 2D projection constants, not its own",
+      /api\.TW,\s*api\.TH,\s*api\.TZ/.test(rsrc || ""));
+  }
   // ---- runner ----------------------------------------------------------
 
   /* Cache-bust: a test suite that reads a stale copy of the source or the
@@ -1582,7 +1636,9 @@
       fetchText("../index.html"),
       fetchText("../machine/index.html"),
       fetchText("../machine/machine.js"),
-      fetchText("../machine/coi-serviceworker.js")
+      fetchText("../machine/coi-serviceworker.js"),
+      fetchText("../js/render-webgpu.js"),
+      fetchText("../js/main.js")
     ]).then(function (files) {
       window.__indexHtml = files[4];
       testPurity(files[0]);
@@ -1604,6 +1660,7 @@
       testSurfaces();
       testThroughputHonesty();
       testMachineRoom(files[5], files[6], files[7]);
+      testRenderBackend(files[8], files[9], files[4]);
 
       var passed = results.filter(function (r) { return r.pass; }).length;
       window.FBTestResults = {
