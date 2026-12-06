@@ -1692,6 +1692,65 @@
     UI.afterPaint(function () { afterRan = true; });
     t.ok("afterPaint defers its work instead of running it inside the click", afterRan === false);
   }
+  // ---- 11. installable, offline-capable, observable (roadmap item 32) ---
+
+  function testInstallable(manifestTxt, swTxt, msrc, indexSrc) {
+    var m = null;
+    try { m = JSON.parse(manifestTxt); } catch (e) { }
+    t.ok("manifest.webmanifest is valid JSON", !!m);
+    m = m || {};
+    t.ok("the manifest names the app and starts inside its own scope",
+      !!m.name && !!m.short_name && m.start_url === "./" && m.scope === "./" &&
+      m.display === "standalone");
+    var icons = m.icons || [];
+    function has(size, purpose) {
+      return icons.some(function (i) {
+        return i.sizes === size && i.type === "image/png" && i.purpose === purpose;
+      });
+    }
+    t.ok("the manifest has 192 and 512 PNG icons plus a maskable one",
+      has("192x192", "any") && has("512x512", "any") && has("512x512", "maskable"));
+    t.ok("index.html links the manifest and declares theme-color and color-scheme",
+      /rel="manifest" href="manifest\.webmanifest"/.test(indexSrc || "") &&
+      /name="theme-color"/.test(indexSrc || "") &&
+      /name="color-scheme" content="dark light"/.test(indexSrc || ""));
+
+    swTxt = swTxt || "";
+    var cv = swTxt.match(/CACHE_VERSION\s*=\s*"([\d.]+)"/);
+    t.ok("the service worker cache version equals FB.VERSION (no stale cache after a release)",
+      !!cv && cv[1] === FB.VERSION, cv ? cv[1] + " vs " + FB.VERSION : "no CACHE_VERSION");
+    t.ok("the service worker only handles same-origin GETs and leaves the engine and tests alone",
+      /req\.method !== "GET"\) return/.test(swTxt) &&
+      /url\.origin !== self\.location\.origin\) return false/.test(swTxt) &&
+      /\/electric-firebird\//.test(swTxt) && /\/test\//.test(swTxt));
+    t.ok("old caches are deleted on activate",
+      /caches\.delete\(k\)/.test(swTxt) && /k !== CACHE/.test(swTxt));
+    t.ok("registration is https-only (or localhost with ?sw=1) and never in the test page",
+      /location\.protocol !== "https:"/.test(msrc || "") && /get\("sw"\) === "1"/.test(msrc || "") &&
+      /indexOf\("\/test\/"\)/.test(msrc || ""));
+    t.ok("DevTools Performance tracks appear only with ?devtools=1",
+      /get\("devtools"\) === "1"/.test(msrc || "") &&
+      /dataType: "track-entry"/.test(msrc || "") && /trackGroup: "FBSimCity"/.test(msrc || "") &&
+      /devtools \? performance\.now\(\) : 0/.test(msrc || "") &&
+      /if \(devtools\) traceFrame\(/.test(msrc || ""));
+  }
+
+  /* Every file the service worker precaches has to exist, or install() fails
+   * as a whole and the app is never available offline. */
+  function testShellFiles(swTxt) {
+    var m = (swTxt || "").match(/var SHELL = \[([\s\S]*?)\];/);
+    var files = m ? m[1].match(/"[^"]+"/g).map(function (s) { return s.slice(1, -1); }) : [];
+    t.ok("the service worker lists an app shell", files.length >= 10, files.length + " entries");
+    return Promise.all(files.map(function (f) {
+      var url = "../" + (f === "./" ? "index.html" : f);
+      return fetch(url + "?t=" + Date.now(), { cache: "no-store" })
+        .then(function (r) { return r.ok ? null : f; })
+        .catch(function () { return f; });
+    })).then(function (missing) {
+      missing = missing.filter(Boolean);
+      t.ok("every precached file exists", missing.length === 0, "missing: " + missing.join(", "));
+    });
+  }
   // ---- runner ----------------------------------------------------------
 
   /* Cache-bust: a test suite that reads a stale copy of the source or the
@@ -1715,7 +1774,9 @@
       fetchText("../machine/coi-serviceworker.js"),
       fetchText("../js/render-webgpu.js"),
       fetchText("../js/main.js"),
-      fetchText("../js/ui.js")
+      fetchText("../js/ui.js"),
+      fetchText("../manifest.webmanifest"),
+      fetchText("../sw.js")
     ]).then(function (files) {
       window.__indexHtml = files[4];
       testPurity(files[0]);
@@ -1739,13 +1800,16 @@
       testMachineRoom(files[5], files[6], files[7]);
       testRenderBackend(files[8], files[9], files[4]);
       testPlatformPractices(files[9], files[10]);
+      testInstallable(files[11], files[12], files[9], files[4]);
 
-      var passed = results.filter(function (r) { return r.pass; }).length;
-      window.FBTestResults = {
-        total: results.length, passed: passed,
-        failed: results.length - passed, results: results
-      };
-      return window.FBTestResults;
+      return testShellFiles(files[12]).then(function () {
+        var passed = results.filter(function (r) { return r.pass; }).length;
+        window.FBTestResults = {
+          total: results.length, passed: passed,
+          failed: results.length - passed, results: results
+        };
+        return window.FBTestResults;
+      });
     });
   };
 })();

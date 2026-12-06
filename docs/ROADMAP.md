@@ -562,7 +562,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
   click handler.
 - **Not measured:** actual INP in field conditions. The code removes the long
   task from the click path; it does not prove a number.
-### 32. Chrome DevTools Performance Extensibility API (`performance.measure` tracks) & installable Offline PWA
+### 32. [x] Chrome DevTools Performance Extensibility API (`performance.measure` tracks) & installable Offline PWA — *Completed*
 - **Improvement:**
   - Instrument `Sim.tick` and `Render.draw` with Chrome DevTools Performance
     Extensibility markers (`performance.measure(..., { detail: { devtools: { dataType: 'track-entry', track: 'FBSimCity Engine' } } })`
@@ -573,4 +573,20 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
     and an offline-capable Service Worker so `FBSimCity` passes Chrome
     Lighthouse PWA / Best Practices / Accessibility audits at 100%.
 
-
+- **Completed:** `?devtools=1` records `performance.measure` entries with
+  `detail.devtools` (`track-entry`, group *FBSimCity*) so Chrome DevTools shows a
+  **Simulation** track (`Sim.tick`) and an **Isometric Render** track
+  (`Render.draw`, with the backend and drawable count); without the flag no
+  measures are recorded and the frame loop pays only a flag check.
+- `manifest.webmanifest` (192 / 512 PNG, a maskable icon and an SVG, all drawn
+  from `icons/icon.svg`), `theme-color` (follows the day/night toggle),
+  `color-scheme` (`:root` dark, `body.day` light, so native selects, checkboxes
+  and scrollbars follow the app's theme rather than the OS's).
+- `sw.js`: precaches the app shell and answers stale-while-revalidate. It only
+  handles same-origin GETs, leaves `/electric-firebird/` (the 9 MB engine) and
+  `/test/` alone, deletes old caches on activate, and its cache version must
+  equal `FB.VERSION` (a test enforces it). It registers over https only, or on
+  localhost with `?sw=1`, so local development is never served from a cache.
+  Verified in a browser: shell precached, and an offline reload serves the city.
+- **Not measured:** Lighthouse scores. Lighthouse was not run, so the roadmap's
+  "100%" target is unverified.

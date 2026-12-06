@@ -24,6 +24,37 @@
   var canvas3d = document.getElementById("city-3d");
   var overlay = document.getElementById("city-overlay");
   var overlayCtx = overlay ? overlay.getContext("2d") : null;
+  // ?devtools=1 adds custom tracks to Chrome DevTools Performance recordings
+  var devtools = false;
+  try { devtools = new URLSearchParams(location.search).get("devtools") === "1"; } catch (e) { }
+  var frameCount = 0;
+
+  /* Performance Extensibility API: entries with detail.devtools appear as
+   * named tracks in the Performance panel, next to the browser's own. Only
+   * runs when asked for, so the default frame loop pays nothing. */
+  function traceEntry(name, track, color, start, end, props) {
+    try {
+      performance.measure(name, {
+        start: start, end: end,
+        detail: { devtools: {
+          dataType: "track-entry", track: track, trackGroup: "FBSimCity",
+          color: color, properties: props, tooltipText: name
+        } }
+      });
+    } catch (e) { }
+  }
+
+  function traceFrame(t0, t1, t2, s) {
+    traceEntry("Sim.tick", "Simulation", "primary", t0, t1, [
+      ["particles", String(s.particles.length)], ["qps", s.qps.toFixed(1)],
+      ["paused", String(!!s.paused)]
+    ]);
+    traceEntry("Render.draw", "Isometric Render", "secondary", t1, t2, [
+      ["backend", Render.getBackend()], ["drawables", String(s.particles.length)]
+    ]);
+    if (++frameCount % 1800 === 0) performance.clearMeasures();
+  }
+
   var want3d = false;
   try { want3d = new URLSearchParams(location.search).get("renderer") === "webgpu"; } catch (e) { }
 
@@ -94,6 +125,19 @@
     } else {
       window.addEventListener("resize", resize);
     }
+  }
+
+  /* Offline + installable. Registered over https only (and on localhost with
+   * ?sw=1, so day-to-day development is never served from a cache), never in
+   * the test page, and a failure is silent: the city works without it. */
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+    if (location.pathname.indexOf("/test/") !== -1) return;
+    var local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+    var optIn = false;
+    try { optIn = new URLSearchParams(location.search).get("sw") === "1"; } catch (e) { }
+    if (location.protocol !== "https:" && !(local && optIn)) return;
+    navigator.serviceWorker.register("sw.js").catch(function () { });
   }
 
   // Backend choice: Canvas2D unless the visitor opted in and the 3D layer
@@ -303,7 +347,9 @@
 
     // no layout reads here: size changes arrive through the ResizeObserver
 
+    var pt0 = devtools ? performance.now() : 0;
     if (!sim.paused) Sim.tick(sim, dt * sim.speed);
+    var pt1 = devtools ? performance.now() : 0;
 
     // camera follows a traced query
     if (sim.tracedQ && !dragging) {
@@ -331,6 +377,7 @@
     if (overlayCtx) overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     Render.draw(ctx, cam, sim, viewW, viewH,
       hoverId, selectedId, now / 1000);
+    if (devtools) traceFrame(pt0, pt1, performance.now(), sim);
 
     statTick += dt;
     if (statTick > 0.25) {
@@ -367,6 +414,7 @@
     }
   }
 
+  registerServiceWorker();
   UI.init(sim, focusOn);
   resize();
   fitCamera();

@@ -557,6 +557,8 @@ var UI = (function () {
   function applyTheme(name) {
     Render.setTheme(name);
     document.body.classList.toggle("day", name === "day");
+    var tc = document.querySelector("meta[name=\"theme-color\"]");
+    if (tc) tc.setAttribute("content", name === "day" ? "#dbe4f3" : "#0b0e1a");
     $("btn-theme").textContent = name === "day" ? "🌙 Night" : "☀ Day";
     try { localStorage.setItem("fbsimcity-theme", name); } catch (e) { }
   }

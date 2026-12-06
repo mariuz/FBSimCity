@@ -9,6 +9,11 @@ html, body {
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
+/* native widgets (selects, range sliders, scrollbars) follow the app theme,
+   not just the OS one */
+:root { color-scheme: dark; }
+body.day { color-scheme: light; }
+
 #city {
   position: fixed;
   inset: 0;
