@@ -391,6 +391,8 @@ var UI = (function () {
       });
     }
 
+    wireDialogs();
+    wireGlossary();
     $("btn-help").addEventListener("click", function () { toggleOverlay("help-overlay"); });
     $("help-close").addEventListener("click", function () { toggleOverlay("help-overlay", false); });
     $("btn-anatomy").addEventListener("click", function () { toggleOverlay("anatomy-overlay"); });
@@ -408,7 +410,7 @@ var UI = (function () {
     var statsBar = $("stats");
     if (statsBar && telemDrawer) {
       statsBar.querySelectorAll(".stat").forEach(function (stEl) {
-        if (stEl.classList.contains("version")) return;
+        if (stEl.classList.contains("version") || stEl.classList.contains("term")) return;
         stEl.addEventListener("click", function () {
           telemDrawer.classList.toggle("hidden");
           renderTelemetryDrawer();
@@ -617,10 +619,50 @@ var UI = (function () {
 
   // ---- overlays --------------------------------------------------------
 
+  /* The help and anatomy overlays are native <dialog> elements: showModal()
+   * gives top-layer rendering, inert background, focus trapping, focus
+   * return on close and Escape handling for free. A plain element with a
+   * "hidden" class is still handled, for anything that is not a dialog. */
+  function isOverlayOpen(el) {
+    return el.tagName === "DIALOG" ? el.open : !el.classList.contains("hidden");
+  }
+
   function toggleOverlay(id, force) {
     var el = $(id);
-    var show = force !== undefined ? force : el.classList.contains("hidden");
-    el.classList.toggle("hidden", !show);
+    if (!el) return;
+    var show = force !== undefined ? force : !isOverlayOpen(el);
+    if (el.tagName === "DIALOG" && typeof el.showModal === "function") {
+      if (show && !el.open) el.showModal();
+      else if (!show && el.open) el.close();
+    } else {
+      el.classList.toggle("hidden", !show);
+    }
+  }
+
+  // a click on the empty area around the box (the dialog element itself)
+  function wireDialogs() {
+    ["help-overlay", "anatomy-overlay"].forEach(function (id) {
+      var d = $(id);
+      if (d && d.tagName === "DIALOG") {
+        d.addEventListener("click", function (ev) {
+          if (ev.target === d) toggleOverlay(id, false);
+        });
+      }
+    });
+  }
+
+  // glossary popovers sit just above the counter that opened them
+  function wireGlossary() {
+    document.querySelectorAll(".glossary[popover]").forEach(function (pop) {
+      pop.addEventListener("toggle", function (ev) {
+        if (ev.newState !== "open") return;
+        var src = document.querySelector("[popovertarget=\"" + pop.id + "\"]");
+        if (!src) return;
+        var r = src.getBoundingClientRect();
+        pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.left)) + "px";
+        pop.style.top = Math.max(8, r.top - pop.offsetHeight - 8) + "px";
+      });
+    });
   }
 
   function expandInspectorRail() {
@@ -1712,6 +1754,7 @@ var UI = (function () {
     handleKey: handleKey,
     announce: announce,
     buildShareUrl: buildShareUrl,
+    toggleOverlay: toggleOverlay,
     getTelemetryHistory: function () { return hist; }
   };
 })();

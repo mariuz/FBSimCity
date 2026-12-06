@@ -1453,6 +1453,40 @@
       (telemReadout.textContent || "").indexOf("OST−OIT") !== -1);
     document.getElementById("telemetry-close").click();
 
+    // Native <dialog> modals and glossary popovers (roadmap item 30):
+    var helpDlg = document.getElementById("help-overlay");
+    var anatDlg = document.getElementById("anatomy-overlay");
+    t.ok("help and anatomy are native <dialog> elements with accessible names",
+      helpDlg.tagName === "DIALOG" && anatDlg.tagName === "DIALOG" &&
+      !!document.getElementById(helpDlg.getAttribute("aria-labelledby")) &&
+      !!document.getElementById(anatDlg.getAttribute("aria-labelledby")));
+    if (typeof helpDlg.showModal === "function") {
+      t.ok("a dialog starts closed", !helpDlg.open && !anatDlg.open);
+      UI.handleKey("?");
+      t.ok("? opens the help dialog as a modal (top layer)",
+        helpDlg.open && helpDlg.matches(":modal"));
+      UI.handleKey("Escape");
+      t.ok("Escape closes it", !helpDlg.open);
+      UI.toggleOverlay("anatomy-overlay", true);
+      t.ok("the anatomy dialog opens too", anatDlg.open);
+      anatDlg.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      t.ok("a click on the backdrop area closes the dialog", !anatDlg.open);
+      UI.toggleOverlay("anatomy-overlay", true);
+      document.getElementById("anatomy-close").click();
+      t.ok("the close button closes the dialog", !anatDlg.open);
+    }
+    var termIds = ["next", "oat", "ost", "oit"];
+    t.ok("Next / OAT / OST / OIT each open a glossary popover that explains them",
+      termIds.every(function (k) {
+        var btn = document.querySelector("[popovertarget=\"pop-" + k + "\"]");
+        var pop = document.getElementById("pop-" + k);
+        return btn && btn.tagName === "BUTTON" && pop && pop.hasAttribute("popover") &&
+          pop.textContent.length > 60 && btn.contains(document.getElementById("st-" + k));
+      }));
+    document.querySelector("[popovertarget=\"pop-oit\"]").click();
+    t.ok("opening a glossary term does not toggle the telemetry drawer",
+      document.getElementById("telemetry-drawer").classList.contains("hidden"));
+
     // One-click "Copy shareable link" button & URL serializer:
     UI.showBuilding("mvcc");
     s2.queryRate = 15;

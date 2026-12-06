@@ -359,16 +359,55 @@ body.day #telemetry-readout { color: #33406b; }
 #trace-panel p { font-size: 12.5px; line-height: 1.5; color: #cdd6f6; margin-bottom: 10px; }
 
 /* ---- overlays ---- */
-.overlay {
+/* <dialog> modals: the browser puts an open dialog in the top layer, makes
+   everything behind it inert and closes it on Escape (CloseWatcher). The
+   dialog itself is a full-viewport flex container so the box inside centres
+   exactly as the old overlay did, and a click on the empty area closes it. */
+dialog.overlay {
   position: fixed;
   inset: 0;
-  background: rgba(5,8,18,0.65);
-  display: flex;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
   align-items: center;
   justify-content: center;
-  z-index: 20;
+}
+dialog.overlay[open] { display: flex; }
+dialog.overlay::backdrop {
+  background: rgba(5,8,18,0.65);
   backdrop-filter: blur(3px);
 }
+body.day dialog.overlay::backdrop { background: rgba(180,195,225,0.5); }
+
+/* glossary popovers on the OAT / OST / OIT / Next counters */
+#stats button.stat {
+  background: none; border: 0; padding: 0; font: inherit; color: inherit;
+  cursor: help; text-decoration: underline dotted rgba(139,151,196,0.5);
+  text-underline-offset: 3px;
+}
+.glossary {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: 300px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #dfe5ff;
+  background: rgba(16,20,40,0.98);
+  border: 1px solid rgba(130,150,220,0.4);
+  border-radius: 10px;
+  box-shadow: 0 8px 30px rgba(0,0,0,0.5);
+}
+.glossary b { color: #fff; }
+body.day .glossary { background: #fff; color: #24304f; border-color: rgba(90,110,180,0.4); }
+body.day .glossary b { color: #141c36; }
 .overlay-box {
   position: relative;
   background: rgba(16,20,40,0.97);

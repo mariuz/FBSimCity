@@ -510,7 +510,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 
 ## Part 8 — Google Chrome UX, Core Web Vitals & Modern Web Platform Practices (`index.html`, `css/style.css`, `js/ui.js`)
 
-### 30. Native HTML `<dialog>` modals, Popover API, and keyboard focus management
+### 30. [x] Native HTML `<dialog>` modals, Popover API, and keyboard focus management — *Completed*
 - **Today in `index.html` & `ui.js`:** `#help-overlay` and `#anatomy-overlay`
   are `<div class="overlay hidden">` elements without native focus trapping,
   `aria-modal`, or browser `CloseWatcher` integration.
@@ -522,6 +522,15 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
   - Use the native HTML `popover="auto"` API for quick glossary/metric tooltips
     on `#stats` counters.
 
+- **Completed:** `#help-overlay` and `#anatomy-overlay` are now `<dialog>`
+  elements opened with `showModal()`: top-layer rendering, inert background,
+  built-in focus trapping, focus moved to the close button on open and returned
+  to the invoking control on close, and Escape handled by the browser
+  (`CloseWatcher`). Each has an `aria-labelledby` name, and a click on the
+  empty area around the box also closes it. The `Next`, `OAT`, `OST` and `OIT`
+  counters are buttons that open `popover="auto"` glossary cards explaining
+  each marker; they no longer toggle the telemetry drawer, which the other
+  counters still do.
 ### 31. View Transitions API, `ResizeObserver` (`devicePixelContentBoxSize`), and INP `< 16 ms` optimization
 - **Today in `main.js` & `ui.js`:**
   - `frame()` checks `canvas.clientWidth` on every `requestAnimationFrame`
