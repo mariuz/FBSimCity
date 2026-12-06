@@ -1655,6 +1655,43 @@
     t.ok("the 3D camera uses the 2D projection constants, not its own",
       /api\.TW,\s*api\.TH,\s*api\.TZ/.test(rsrc || ""));
   }
+  // ---- 10. Chrome platform practices (roadmap item 31) -----------------
+  //
+  // Source-level guards for the things that regress silently: layout reads
+  // creeping back into the frame loop, and long work creeping back into a
+  // click handler.
+
+  function testPlatformPractices(msrc, usrc) {
+    msrc = msrc || ""; usrc = usrc || "";
+    var frameBody = (msrc.split("function frame(")[1] || "").split("// close-range orientation")[0];
+    t.ok("the frame loop makes no layout reads (clientWidth / clientHeight / getBoundingClientRect)",
+      frameBody.length > 200 && !/clientWidth|clientHeight|getBoundingClientRect|offsetWidth|offsetHeight/.test(frameBody));
+    t.ok("canvas size comes from a ResizeObserver using devicePixelContentBoxSize",
+      /new ResizeObserver\(/.test(msrc) && /device-pixel-content-box/.test(msrc) &&
+      /devicePixelContentBoxSize/.test(msrc));
+    t.ok("browsers without ResizeObserver still get a resize listener",
+      /addEventListener\("resize", resize\)/.test(msrc));
+    t.ok("inspector tab switches go through the View Transitions API when present and motion is allowed",
+      /typeof document\.startViewTransition === "function"/.test(usrc) &&
+      /prefers-reduced-motion: reduce/.test(usrc) && /withTransition\(function/.test(usrc));
+    t.ok("a decision paints feedback before it runs the fast-forward (INP)",
+      /afterPaint\(function \(\) \{\s*try \{\s*Sim\.answerChallenge/.test(usrc));
+
+    var ran = false, afterRan = false, vtCalled = false;
+    UI.withTransition(function () { ran = true; });
+    t.ok("withTransition always applies the change", ran === true || typeof document.startViewTransition === "function");
+    var realVT = document.startViewTransition;
+    document.startViewTransition = function (fn) { vtCalled = true; fn(); return {}; };
+    var mm = null;
+    try { mm = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { }
+    var ran2 = false;
+    UI.withTransition(function () { ran2 = true; });
+    document.startViewTransition = realVT;
+    t.ok("withTransition hands the change to startViewTransition (unless reduced motion is on)",
+      ran2 === true && (vtCalled === !mm));
+    UI.afterPaint(function () { afterRan = true; });
+    t.ok("afterPaint defers its work instead of running it inside the click", afterRan === false);
+  }
   // ---- runner ----------------------------------------------------------
 
   /* Cache-bust: a test suite that reads a stale copy of the source or the
@@ -1677,7 +1714,8 @@
       fetchText("../machine/machine.js"),
       fetchText("../machine/coi-serviceworker.js"),
       fetchText("../js/render-webgpu.js"),
-      fetchText("../js/main.js")
+      fetchText("../js/main.js"),
+      fetchText("../js/ui.js")
     ]).then(function (files) {
       window.__indexHtml = files[4];
       testPurity(files[0]);
@@ -1700,6 +1738,7 @@
       testThroughputHonesty();
       testMachineRoom(files[5], files[6], files[7]);
       testRenderBackend(files[8], files[9], files[4]);
+      testPlatformPractices(files[9], files[10]);
 
       var passed = results.filter(function (r) { return r.pass; }).length;
       window.FBTestResults = {

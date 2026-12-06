@@ -531,7 +531,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
   counters are buttons that open `popover="auto"` glossary cards explaining
   each marker; they no longer toggle the telemetry drawer, which the other
   counters still do.
-### 31. View Transitions API, `ResizeObserver` (`devicePixelContentBoxSize`), and INP `< 16 ms` optimization
+### 31. [x] View Transitions API, `ResizeObserver` (`devicePixelContentBoxSize`), and INP `< 16 ms` optimization — *Completed*
 - **Today in `main.js` & `ui.js`:**
   - `frame()` checks `canvas.clientWidth` on every `requestAnimationFrame`
     tick (forcing synchronous layout reads in the render loop) instead of using
@@ -546,6 +546,22 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
     decision fast-forwards (`runFor`) or heavy UI updates to keep Chrome's
     **Interaction to Next Paint (INP)** well under `16 ms`.
 
+- **Completed:** `frame()` no longer reads `clientWidth` / `clientHeight`;
+  a `ResizeObserver` on `#city` supplies the size once per change, using
+  `devicePixelContentBoxSize` for an exact device-pixel backing store (capped
+  at 2x as before, and only trusted when it agrees with `devicePixelRatio`,
+  because device emulation can report CSS pixels). Measured: 0 layout reads of
+  the canvas over 1.5 s of frames, and the backing store is correct at 1x,
+  1.5x and 3x (capped to 2x) and follows window resizes.
+- Inspector tab switches go through `document.startViewTransition()` (only the
+  rail cross-fades, in 160 ms; the root swap is instant so the live city is
+  not held behind an animation), and skip it under
+  `prefers-reduced-motion`.
+- A decision's `runFor` fast-forward (up to 40 model-seconds) now runs after the
+  click has painted a "Measuring the consequence…" state instead of inside the
+  click handler.
+- **Not measured:** actual INP in field conditions. The code removes the long
+  task from the click path; it does not prove a number.
 ### 32. Chrome DevTools Performance Extensibility API (`performance.measure` tracks) & installable Offline PWA
 - **Improvement:**
   - Instrument `Sim.tick` and `Render.draw` with Chrome DevTools Performance

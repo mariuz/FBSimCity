@@ -27,16 +27,72 @@
   var want3d = false;
   try { want3d = new URLSearchParams(location.search).get("renderer") === "webgpu"; } catch (e) { }
 
-  function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(canvas.clientWidth * dpr);
-    canvas.height = Math.floor(canvas.clientHeight * dpr);
+  /* Canvas size comes from a ResizeObserver, never from the frame loop.
+   * Reading clientWidth / clientHeight inside requestAnimationFrame forces a
+   * synchronous layout every frame; the observer delivers the size once per
+   * change, and devicePixelContentBoxSize (Chrome) gives the exact number of
+   * device pixels, so the backing store matches the screen pixel for pixel at
+   * any zoom level or fractional devicePixelRatio. */
+  var viewW = 0, viewH = 0;        // CSS pixels, kept current by the observer
+  var devW = 0, devH = 0;          // device pixels when the browser reports them
+  var sizeObserver = null;
+
+  function applySize() {
+    if (viewW <= 0 || viewH <= 0) return;
+    var cap = 2;                    // never render above 2x, as before
+    var r = Math.min(window.devicePixelRatio || 1, cap);
+    var w = Math.floor(viewW * r), h = Math.floor(viewH * r);
+    // Trust the browser's exact device-pixel size only when it agrees with
+    // devicePixelRatio to within snapping error: it differs by a pixel or two
+    // on fractional zoom, which is the point, but device emulation can report
+    // CSS pixels, and a backing store that small would be drawn blurry.
+    if (devW > 0 && devH > 0 &&
+        Math.abs(devW - viewW * r) <= 2 && Math.abs(devH - viewH * r) <= 2) {
+      w = devW; h = devH;
+    }
+    dpr = w / viewW;
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     if (overlay) {
-      overlay.width = canvas.width;
-      overlay.height = canvas.height;
+      if (overlay.width !== w) overlay.width = w;
+      if (overlay.height !== h) overlay.height = h;
     }
     if (typeof Render3D !== "undefined" && Render3D.isReady()) {
-      Render3D.resize(canvas.clientWidth, canvas.clientHeight, dpr);
+      Render3D.resize(viewW, viewH, dpr);
+    }
+  }
+
+  function onObserved(entries) {
+    var e = entries[entries.length - 1];
+    var cs = e.contentBoxSize && (e.contentBoxSize[0] || e.contentBoxSize);
+    viewW = cs ? cs.inlineSize : e.contentRect.width;
+    viewH = cs ? cs.blockSize : e.contentRect.height;
+    var ds = e.devicePixelContentBoxSize && e.devicePixelContentBoxSize[0];
+    devW = ds ? ds.inlineSize : 0;
+    devH = ds ? ds.blockSize : 0;
+    applySize();
+    if (!fitted && viewW > 0) { fitCamera(); fitted = true; }
+  }
+
+  // One measured read at boot (the observer fires after first layout and
+  // keeps it current from then on); the fallback covers browsers without it.
+  function resize() {
+    viewW = canvas.clientWidth;
+    viewH = canvas.clientHeight;
+    devW = devH = 0;
+    applySize();
+  }
+
+  function observeSize() {
+    if (typeof ResizeObserver === "function") {
+      sizeObserver = new ResizeObserver(onObserved);
+      try {
+        sizeObserver.observe(canvas, { box: "device-pixel-content-box" });
+      } catch (e) {
+        sizeObserver.observe(canvas);
+      }
+    } else {
+      window.addEventListener("resize", resize);
     }
   }
 
@@ -44,7 +100,7 @@
   // came up. Any failure leaves Canvas2D running, so this never blocks boot.
   function enable3d() {
     if (!want3d || !canvas3d || !overlayCtx || typeof Render3D === "undefined") return;
-    Render3D.init(canvas3d, canvas.clientWidth, canvas.clientHeight, dpr).then(function (kind) {
+    Render3D.init(canvas3d, viewW, viewH, dpr).then(function (kind) {
       if (!kind) return;
       canvas3d.classList.remove("hidden");
       overlay.classList.remove("hidden");
@@ -68,7 +124,7 @@
       x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]);
       y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
     });
-    var cw = canvas.clientWidth, ch = canvas.clientHeight;
+    var cw = viewW, ch = viewH;
     var pad = 60;
     var z = Math.min((cw - pad) / (x1 - x0), (ch - pad) / (y1 - y0));
     cam.zoom = Math.max(ZOOM_MIN, Math.min(z, ZOOM_FIT_MAX));
@@ -82,7 +138,7 @@
   // pan or zoom did, there is always city under the screen center.
   function clampCamera() {
     var b = FB.bounds, z = cam.zoom;
-    var cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2;
+    var cx = viewW / 2, cy = viewH / 2;
     var A = (cx - cam.ox) / (Render.TW * z); // = wx - wy
     var B = (cy - cam.oy) / (Render.TH * z); // = wx + wy
     var wx = (A + B) / 2, wy = (B - A) / 2;
@@ -102,8 +158,8 @@
     var z = zoom || 1.3;
     cam.target = {
       zoom: z,
-      ox: canvas.clientWidth / 2 - (wx - wy) * Render.TW * z,
-      oy: canvas.clientHeight / 2 -
+      ox: viewW / 2 - (wx - wy) * Render.TW * z,
+      oy: viewH / 2 -
         ((wx + wy) * Render.TH - wz * Render.TZ) * z
     };
   }
@@ -223,7 +279,7 @@
     else if (e.key === "+" || e.key === "=" || e.key === "-") {
       // about the screen centre, for the same reason the wheel zooms about
       // the cursor: whatever you were looking at stays where it was
-      zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2,
+      zoomAt(viewW / 2, viewH / 2,
         e.key === "-" ? 1 / 1.1 : 1.1);
       return;
     } else {
@@ -233,7 +289,6 @@
     cam.target = null;
   });
 
-  window.addEventListener("resize", function () { resize(); });
 
   // ---- loop ------------------------------------------------------------
 
@@ -246,14 +301,7 @@
     var dt = (now - last) / 1000;
     last = now;
 
-    // self-heal if the canvas was laid out after load (or resized)
-    var wantW = Math.floor(canvas.clientWidth * dpr);
-    if (canvas.width !== wantW && canvas.clientWidth > 0) {
-      resize();
-      if (!fitted) { fitCamera(); fitted = true; }
-    } else if (!fitted && canvas.clientWidth > 0) {
-      fitted = true;
-    }
+    // no layout reads here: size changes arrive through the ResizeObserver
 
     if (!sim.paused) Sim.tick(sim, dt * sim.speed);
 
@@ -262,8 +310,8 @@
       var tq = sim.tracedQ, tz = 1.5;
       cam.target = {
         zoom: tz,
-        ox: canvas.clientWidth / 2 - (tq.x - tq.y) * Render.TW * tz,
-        oy: canvas.clientHeight / 2 -
+        ox: viewW / 2 - (tq.x - tq.y) * Render.TW * tz,
+        oy: viewH / 2 -
           ((tq.x + tq.y) * Render.TH - 0.35 * Render.TZ) * tz
       };
     }
@@ -281,7 +329,7 @@
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (overlayCtx) overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    Render.draw(ctx, cam, sim, canvas.clientWidth, canvas.clientHeight,
+    Render.draw(ctx, cam, sim, viewW, viewH,
       hoverId, selectedId, now / 1000);
 
     statTick += dt;
@@ -302,8 +350,8 @@
       return;
     }
     var z = cam.zoom;
-    var A = (canvas.clientWidth / 2 - cam.ox) / (Render.TW * z);
-    var B = (canvas.clientHeight / 2 - cam.oy) / (Render.TH * z);
+    var A = (viewW / 2 - cam.ox) / (Render.TW * z);
+    var B = (viewH / 2 - cam.oy) / (Render.TH * z);
     var wx = (A + B) / 2, wy = (B - A) / 2;
     var best = null, bestD = 49; // within 7 world units
     FB.buildings.forEach(function (b) {
@@ -322,6 +370,8 @@
   UI.init(sim, focusOn);
   resize();
   fitCamera();
+  fitted = viewW > 0;   // if the canvas was not laid out yet, the observer fits it
+  observeSize();
   enable3d();
 
   // The city is never empty on load: 25 model seconds before the first frame.

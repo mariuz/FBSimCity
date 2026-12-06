@@ -366,7 +366,7 @@ var UI = (function () {
     var inspTabs = $("inspector-tabs");
     if (inspTabs) {
       inspTabs.querySelectorAll("[data-tab]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
+        btn.addEventListener("click", function () { withTransition(function () {
           expandInspectorRail();
           var tab = btn.getAttribute("data-tab");
           if (tab === "info") {
@@ -387,7 +387,7 @@ var UI = (function () {
             else endTraceUI();
           }
           syncInspectorTabs();
-        });
+        }); });
       });
     }
 
@@ -623,6 +623,27 @@ var UI = (function () {
    * gives top-layer rendering, inert background, focus trapping, focus
    * return on close and Escape handling for free. A plain element with a
    * "hidden" class is still handled, for anything that is not a dialog. */
+  /* Switching inspector tabs cross-fades through the View Transitions API
+   * where Chrome has it (the CSS names the rail "inspector" and keeps the
+   * root swap instant), and just applies the change everywhere else or when
+   * the visitor prefers reduced motion. */
+  function withTransition(change) {
+    var calm = false;
+    try { calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { }
+    if (typeof document.startViewTransition === "function" && !calm) {
+      try { document.startViewTransition(change); return; } catch (e) { }
+    }
+    change();
+  }
+
+  /* Run work after the browser has painted the click's feedback. A decision
+   * fast-forwards the model by up to 40 simulated seconds (runFor); doing that
+   * inside the click handler would hold the next paint back for the whole
+   * computation and show up as slow Interaction to Next Paint. */
+  function afterPaint(fn) {
+    requestAnimationFrame(function () { setTimeout(fn, 0); });
+  }
+
   function isOverlayOpen(el) {
     return el.tagName === "DIALOG" ? el.open : !el.classList.contains("hidden");
   }
@@ -805,10 +826,21 @@ var UI = (function () {
     });
     body.querySelectorAll("[data-choice]").forEach(function (b) {
       b.addEventListener("click", function () {
+        if (body.getAttribute("aria-busy") === "true") return;
         var ch = b.getAttribute("data-choice");
-        Sim.answerChallenge(simRef, ch);
-        recordTelemetryEvent("Decision: " + ch, "#fcc419");
-        renderDecisions();
+        // paint "measuring" first, then do the heavy fast-forward
+        body.setAttribute("aria-busy", "true");
+        body.querySelectorAll("[data-choice]").forEach(function (x) { x.disabled = true; });
+        b.textContent = "Measuring the consequence…";
+        afterPaint(function () {
+          try {
+            Sim.answerChallenge(simRef, ch);
+            recordTelemetryEvent("Decision: " + ch, "#fcc419");
+          } finally {
+            body.removeAttribute("aria-busy");
+          }
+          renderDecisions();
+        });
       });
     });
     var back = body.querySelector("[data-back]");
@@ -1755,6 +1787,8 @@ var UI = (function () {
     announce: announce,
     buildShareUrl: buildShareUrl,
     toggleOverlay: toggleOverlay,
+    afterPaint: afterPaint,
+    withTransition: withTransition,
     getTelemetryHistory: function () { return hist; }
   };
 })();

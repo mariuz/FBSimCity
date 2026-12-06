@@ -385,6 +385,19 @@ dialog.overlay::backdrop {
 }
 body.day dialog.overlay::backdrop { background: rgba(180,195,225,0.5); }
 
+/* View Transitions: only the inspector rail cross-fades; the root swap is
+   instant so the live city is never held behind a long animation */
+#inspector-rail { view-transition-name: inspector; }
+::view-transition-group(root) { animation-duration: 0s; }
+::view-transition-group(inspector),
+::view-transition-old(inspector),
+::view-transition-new(inspector) { animation-duration: 0.16s; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) { animation: none !important; }
+}
+
 /* glossary popovers on the OAT / OST / OIT / Next counters */
 #stats button.stat {
   background: none; border: 0; padding: 0; font: inherit; color: inherit;
