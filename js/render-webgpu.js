@@ -44,6 +44,24 @@ var Render3D = (function () {
 
   var linCache = {};
 
+  // ---- light and shadow ------------------------------------------------
+  // Buildings and version towers cast soft planar shadows along a fixed sun
+  // direction, so a tower that has grown tall with record versions throws a
+  // proportionally long shadow across its district. Each shadow is the
+  // exact outline of the box swept along the sun vector (a convex hexagon),
+  // drawn three times with growing padding to fake a penumbra. Query
+  // particles get an additive glow pool on the ground beneath them.
+  // (Lit materials are avoided on purpose: the isometric view matrix is not
+  // orthonormal, so view-space lighting would skew every normal.)
+  var SUN_X = 0.35, SUN_Y = -0.35;            // shadow offset per unit of height
+  var SHADOW_PAD = [0.28, 0.14, 0.0];         // penumbra rings, outermost first
+  var SHADOW_ALPHA = [0.10, 0.10, 0.16];
+  var MAX_SHADOWS = 128, MAX_GLOWS = 8000;
+  var shadowMeshes = [], shadowCount = [0, 0, 0], shadowTotal = 0;
+  var glow = null, glowN = 0, glowTex = null;
+  var hpx = new Float32Array(8), hpy = new Float32Array(8);
+  var hord = new Int32Array(8), hull = new Int32Array(16);
+
   /* Palette values are sRGB; the shader works in linear light. */
   function srgbToLinear(c) {
     return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -101,10 +119,76 @@ var Render3D = (function () {
     c[p] = rgb[0] * k; c[p + 1] = rgb[1] * k; c[p + 2] = rgb[2] * k;
   }
 
-  function addBox(x, y, z, w, d, h, hex, glow) {
+  function addBox(x, y, z, w, d, h, hex, glowAmt) {
     if (boxN >= MAX_BOXES) { dropped++; return; }
-    var g = Math.round(Math.max(0, Math.min(1, glow || 0)) * 4);
+    var g = Math.round(Math.max(0, Math.min(1, glowAmt || 0)) * 4);
     put(boxes, boxN++, x + w / 2, y + d / 2, z + h / 2, w, d, h, linear(hex), 1 + g * 0.09);
+  }
+
+  /* Convex hull of the eight corners (box footprint, and the same footprint
+   * shifted along the sun vector), by monotone chain on preallocated arrays. */
+  function hullOf8() {
+    var i, j, k, t;
+    for (i = 0; i < 8; i++) hord[i] = i;
+    for (i = 1; i < 8; i++) {                 // insertion sort by x then y
+      t = hord[i]; j = i - 1;
+      while (j >= 0 && (hpx[hord[j]] > hpx[t] ||
+             (hpx[hord[j]] === hpx[t] && hpy[hord[j]] > hpy[t]))) { hord[j + 1] = hord[j]; j--; }
+      hord[j + 1] = t;
+    }
+    k = 0;
+    for (i = 0; i < 8; i++) {                 // lower hull
+      while (k >= 2 && cross(hull[k - 2], hull[k - 1], hord[i]) <= 1e-9) k--;
+      hull[k++] = hord[i];
+    }
+    var lo = k + 1;
+    for (i = 6; i >= 0; i--) {                // upper hull
+      while (k >= lo && cross(hull[k - 2], hull[k - 1], hord[i]) <= 1e-9) k--;
+      hull[k++] = hord[i];
+    }
+    return k - 1;
+  }
+
+  function cross(a, b, c) {
+    return (hpx[b] - hpx[a]) * (hpy[c] - hpy[a]) - (hpy[b] - hpy[a]) * (hpx[c] - hpx[a]);
+  }
+
+  function addShadow(x, y, w, d, h) {
+    if (h < 0.25 || shadowTotal >= MAX_SHADOWS) { return; }
+    shadowTotal++;
+    var vx = SUN_X * h, vy = SUN_Y * h;
+    for (var l = 0; l < 3; l++) {
+      var p = SHADOW_PAD[l];
+      var x0 = x - p, y0 = y - p, x1 = x + w + p, y1 = y + d + p;
+      hpx[0] = x0; hpy[0] = y0; hpx[1] = x1; hpy[1] = y0;
+      hpx[2] = x1; hpy[2] = y1; hpx[3] = x0; hpy[3] = y1;
+      for (var q = 0; q < 4; q++) { hpx[4 + q] = hpx[q] + vx; hpy[4 + q] = hpy[q] + vy; }
+      var m = hullOf8();
+      var attr = shadowMeshes[l].geometry.attributes.position, a = attr.array;
+      var o = shadowCount[l] * 9;
+      for (var i = 1; i < m - 1 && o + 9 <= a.length; i++) {
+        a[o] = hpx[hull[0]]; a[o + 1] = hpy[hull[0]]; a[o + 2] = 0.02;
+        a[o + 3] = hpx[hull[i]]; a[o + 4] = hpy[hull[i]]; a[o + 5] = 0.02;
+        a[o + 6] = hpx[hull[i + 1]]; a[o + 7] = hpy[hull[i + 1]]; a[o + 8] = 0.02;
+        o += 9;
+      }
+      shadowCount[l] = o / 9;
+    }
+  }
+
+  function makeGlowTexture() {
+    var c = document.createElement("canvas");
+    c.width = c.height = 64;
+    var g = c.getContext("2d");
+    var rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, "rgba(255,255,255,1)");
+    rg.addColorStop(0.25, "rgba(255,255,255,0.55)");
+    rg.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 64, 64);
+    var tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   /* Same stack the 2D drawVersionTower() draws: a plinth, then one slab per
@@ -113,10 +197,12 @@ var Render3D = (function () {
     var t = dr.table;
     if (!t || !t.chain || !t.chain.length) {
       addBox(dr.x, dr.y, 0, dr.w, dr.d, dr.h, dr.color, dr.glow);
+      addShadow(dr.x, dr.y, dr.w, dr.d, dr.h);
       return;
     }
     addBox(dr.x, dr.y, 0, dr.w, dr.d, 0.46, "#2b3856", 0);
     var chain = t.chain, shown = Math.min(chain.length, 26);
+    addShadow(dr.x, dr.y, dr.w, dr.d, 0.5 + (shown - 1) * 0.28 + 0.24);
     var start = chain.length - shown;
     for (var k = 0; k < shown; k++) {
       var idx = start + k, isHead = idx === chain.length - 1;
@@ -132,8 +218,13 @@ var Render3D = (function () {
     var r = q.isBatch ? 0.10 : q.kind === "update" ? 0.19 : 0.15;
     if (q.traced) r *= 1.8;
     if (key === "xburst") r *= 1.2;
-    put(mesh, n, q.x, q.y, 0.35, r, r, r, linear(phaseColors[q.phase] || "#22d3ee"), 1);
+    var rgb = linear(phaseColors[q.phase] || "#22d3ee");
+    put(mesh, n, q.x, q.y, 0.35, r, r, r, rgb, 1);
     shapeN[key] = n + 1;
+    if (glowN < MAX_GLOWS) {          // a pool of light on the ground under it
+      var gs = r * 7;
+      put(glow, glowN++, q.x, q.y, 0.3, gs, gs, 1, rgb, 1);
+    }
   }
 
   /* Build the camera so a world point (wx, wy, wz) lands on the pixel
@@ -174,14 +265,19 @@ var Render3D = (function () {
   /* api: { TW, TH, TZ, slabColor, PHASE_COLORS, particleShape } from Render */
   function draw(cam, list, s, api) {
     if (!ready) return;
-    boxN = 0; dropped = 0;
+    boxN = 0; dropped = 0; glowN = 0; shadowTotal = 0;
     shapeN.circle = shapeN.diamond = shapeN.xburst = 0;
+    shadowCount[0] = shadowCount[1] = shadowCount[2] = 0;
+    var day = api.theme === "day";
     setCamera(cam, api.TW, api.TH, api.TZ);
     for (var i = 0; i < list.length; i++) {
       var d = list[i];
       if (d.type === "box") {
         if (d.mvcc && d.table) addTower(d, s, api.slabColor);
-        else addBox(d.x, d.y, 0, d.w, d.d, d.h, d.color, d.glow);
+        else {
+          addBox(d.x, d.y, 0, d.w, d.d, d.h, d.color, d.glow);
+          addShadow(d.x, d.y, d.w, d.d, d.h);
+        }
       } else {
         addParticle(d.q, api.PHASE_COLORS, api.particleShape(d.q));
       }
@@ -190,6 +286,18 @@ var Render3D = (function () {
     flush(shapes.circle, shapeN.circle);
     flush(shapes.diamond, shapeN.diamond);
     flush(shapes.xburst, shapeN.xburst);
+    flush(glow, glowN);
+    for (var sl = 0; sl < 3; sl++) {
+      var sg = shadowMeshes[sl].geometry;
+      sg.setDrawRange(0, shadowCount[sl] * 3);
+      sg.attributes.position.needsUpdate = true;
+      shadowMeshes[sl].visible = shadowCount[sl] > 0;
+      // softer on the light theme, where a black shadow would look heavy
+      shadowMeshes[sl].material.opacity = SHADOW_ALPHA[sl] * (day ? 1.6 : 2.6);
+    }
+    // additive light reads as light on the dark theme and as a smudge on the
+    // light one, so it is toned right down there
+    glow.material.opacity = day ? 0.22 : 0.85;
     renderer.render(scene, camera);
   }
 
@@ -221,6 +329,23 @@ var Render3D = (function () {
         shapes.diamond = makeInstanced(new THREE.OctahedronGeometry(1, 0), partMat, MAX_PARTICLES);
         shapes.xburst = makeInstanced(new THREE.BoxGeometry(1.6, 0.35, 0.35), partMat, MAX_PARTICLES);
 
+        glowTex = makeGlowTexture();
+        glow = makeInstanced(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+          map: glowTex, transparent: true, blending: THREE.AdditiveBlending,
+          depthWrite: false, side: THREE.DoubleSide }), MAX_GLOWS);
+        for (var sl = 0; sl < 3; sl++) {
+          var sgeo = new THREE.BufferGeometry();
+          var spos = new THREE.BufferAttribute(new Float32Array(MAX_SHADOWS * 6 * 9), 3);
+          spos.setUsage(THREE.DynamicDrawUsage);
+          sgeo.setAttribute("position", spos);
+          var sm = new THREE.Mesh(sgeo, new THREE.MeshBasicMaterial({
+            color: 0x000000, transparent: true, opacity: SHADOW_ALPHA[sl],
+            depthWrite: false, side: THREE.DoubleSide }));
+          sm.frustumCulled = false;
+          sm.renderOrder = -1;        // under the boxes and particles that share the ground
+          scene.add(sm);
+          shadowMeshes.push(sm);
+        }
         ready = true;
         kind = r.backend && r.backend.isWebGPUBackend ? "webgpu" : "webgl2";
         resize(w, h, ratio);
@@ -245,6 +370,7 @@ var Render3D = (function () {
     stats: function () {
       var info = renderer && renderer.info && renderer.info.render;
       return {
+        shadows: shadowTotal, glows: glowN,
         boxes: boxN, circles: shapeN.circle, diamonds: shapeN.diamond,
         crosses: shapeN.xburst, dropped: dropped, kind: kind,
         drawCalls: info ? (info.drawCalls !== undefined ? info.drawCalls : info.calls) : null

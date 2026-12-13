@@ -1648,10 +1648,19 @@
     t.ok("a failed 3D init resolves to null so Canvas2D keeps running",
       /\.catch\(function \(err\)/.test(rsrc || "") && /return null;/.test(rsrc || ""));
     t.ok("the 3D layer instances boxes and particles instead of one mesh each",
-      /new THREE\.InstancedMesh\(/.test(rsrc || "") && !/new THREE\.Mesh\(/.test(rsrc || "") &&
+      /new THREE\.InstancedMesh\(/.test(rsrc || "") &&
+      // the only plain Mesh is the three shadow layers, never one per object
+      (((rsrc || "").match(/new THREE\.Mesh\(/g)) || []).length === 1 &&
+      /for \(var sl = 0; sl < 3; sl\+\+\) \{\s*var sgeo/.test(rsrc || "") &&
       /MAX_PARTICLES\s*=\s*\d{4,}/.test(rsrc || ""));
     t.ok("the 3D frame loop writes into typed arrays and allocates no per-frame objects",
       /function put\(mesh,/.test(rsrc || "") && !/\.push\(|\.map\(|\.filter\(/.test((rsrc.split("function draw(")[1] || "").split("function init(")[0]));
+    t.ok("the 3D layer casts swept-hull soft shadows and pools additive light under particles",
+      /function addShadow\(/.test(rsrc || "") && /function hullOf8\(/.test(rsrc || "") &&
+      /SHADOW_PAD\s*=\s*\[/.test(rsrc || "") && /THREE\.AdditiveBlending/.test(rsrc || "") &&
+      /api\.theme === "day"/.test(rsrc || "") && /glow\.material\.opacity = day/.test(rsrc || ""));
+    t.ok("the 3D layer avoids lit materials (the isometric view matrix is not orthonormal)",
+      !/MeshLambertMaterial|MeshStandardMaterial|MeshPhongMaterial|DirectionalLight/.test(rsrc || ""));
     t.ok("the 3D camera uses the 2D projection constants, not its own",
       /api\.TW,\s*api\.TH,\s*api\.TZ/.test(rsrc || ""));
   }

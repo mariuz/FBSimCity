@@ -460,7 +460,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 - **Not done:** the Page Cache Plaza slots and Database File page cells are
   still drawn by the 2D ground pass; moving them to 3D means splitting that
   pass and is left for a later item.
-### 27. TSL (Three.js Shading Language) procedural shaders, soft shadows & emissive bloom
+### 27. [~] TSL (Three.js Shading Language) procedural shaders, soft shadows & emissive bloom — *Partly done*
 - **Improvement:**
   - Use Three.js Node Material / TSL shaders for:
     - Animated data-bus road lanes and `StatementCacheSize` expressway pulses,
@@ -473,6 +473,26 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 
 ---
 
+- **Done (in `?renderer=webgpu` mode):**
+  - **Shadows:** every building and version tower casts a soft planar shadow
+    along a fixed sun direction — the exact outline of the box swept along the
+    sun vector (a convex hull), drawn as three rings of growing padding for a
+    penumbra. A tower grown tall with record versions throws a proportionally
+    long shadow.
+  - **Emissive glow:** each query particle sits in an additive pool of light on
+    the ground (a generated radial-gradient texture, additive blending), tinted
+    by its phase colour: cyan SQL, violet BLR, green results, red rollbacks.
+    Toned down on the Daylight theme, where additive light reads as a smudge.
+- **Deliberately not done:** TSL node materials and a post-processing bloom
+  pass. The 3D layer is a transparent canvas over the 2D ground, and a
+  full-screen bloom over a transparent target does not composite cleanly; the
+  glow pools give the same read without it. Lit materials were avoided too: the
+  isometric view matrix is not orthonormal, so view-space lighting would skew
+  every normal, which is why the shadows are analytic rather than shadow-mapped.
+- **Still open:** animated data-bus road lanes and `StatementCacheSize`
+  expressway pulses, shadows falling onto other buildings (they land on the
+  ground only), and any `prefers-reduced-motion` handling beyond what exists
+  (nothing here animates).
 ## Part 7 — Code Review Findings & Architecture Hardening (`js/sim.js`, `js/ui.js`, `js/render.js`)
 
 ### 28. [x] Deterministic PRNG seeding (`Sim.create({ seed })`), state serialization & zero-allocation hot loops — *Completed*

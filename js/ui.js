@@ -1416,7 +1416,7 @@ var UI = (function () {
       (r.encrypted ? " · segments AES-256-GCM" : "") +
       (r.liveEvents ? " · live machine-room events <b>" + r.liveEvents + "</b>" : "") + "</p>" +
       "<p class='fine'>Slots, pruning, compaction, DDL compatibility guard, promotion, rewind, " +
-      "telemetry and the DLQ come from firebird-wasm 0.20.3's library-level replication; " +
+      "telemetry and the DLQ come from firebird-wasm's library-level replication (0.20.3+); " +
       "segment shipping and disable_on_error are Firebird's own engine replication.</p></div>";
   }
 

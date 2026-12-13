@@ -1163,7 +1163,8 @@ var Render = (function () {
     if (backendName === "webgpu" && adapter3d && overlayCtx) {
       adapter3d.draw(cam, list, s, {
         TW: TW, TH: TH, TZ: TZ, slabColor: slabColor,
-        PHASE_COLORS: PHASE_COLORS, particleShape: particleShape
+        PHASE_COLORS: PHASE_COLORS, particleShape: particleShape,
+        theme: themeName, calm: calm
       });
       var oc = overlayCtx;
       oc.save();
@@ -1194,6 +1195,7 @@ var Render = (function () {
     draw: draw, pick: pick, pickTower: pickTower,
     setBackend: setBackend,
     getBackend: function () { return backendName; },
+    getThemeName: function () { return themeName; },
     pointInPoly: pointInPoly, hitBox: hitBox,
     slabColor: slabColor,
     particleShape: particleShape, isoCompare: isoCompare,

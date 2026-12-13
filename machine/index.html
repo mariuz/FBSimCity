@@ -124,7 +124,7 @@
       the model.</li>
     <li><b>Replication here is the library's, not the engine's.</b> The
       <b>Replicate</b>, <b>Promote</b> and <b>Rewind</b> buttons drive
-      firebird-wasm 0.20.3's logical replication between two real, separate
+      firebird-wasm's logical replication (0.20.3 and newer; checked against 0.30.1) between two real, separate
       databases: each write is captured into <code>FB_REPL_JOURNAL$</code>
       with an LSN, <code>compactJournal()</code> coalesces superseded row
       mutations, <code>checkReplicationSchemaCompatibility()</code> verifies
