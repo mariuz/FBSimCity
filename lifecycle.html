@@ -2,86 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The life of a query — FBSimCity</title>
 <meta name="description" content="An accessible, text-first walk through every station a statement visits inside the Firebird database engine, from the client to the committed record version and back.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: #0b0e1a;
-    color: #dce4ff;
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    line-height: 1.6;
-    padding: 32px 16px 64px;
-  }
-  main { max-width: 760px; margin: 0 auto; }
-  h1 {
-    font-size: 26px;
-    background: linear-gradient(90deg, #ffa94d, #ff6b6b, #c084fc);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    margin-bottom: 6px;
-  }
-  .lead { color: #9aa7d4; margin-bottom: 8px; }
-  .backlink { display: inline-block; margin-bottom: 26px; color: #74c0fc; }
-  .hint { font-size: 12.5px; color: #6b7aa8; margin-bottom: 18px; }
-  ol.stages { list-style: none; counter-reset: stage; }
-  ol.stages > li {
-    counter-increment: stage;
-    position: relative;
-    border: 1px solid rgba(120,140,210,0.28);
-    border-left: 4px solid var(--accent, #4dabf7);
-    border-radius: 10px;
-    background: rgba(16,20,40,0.75);
-    padding: 14px 18px 14px 58px;
-    margin-bottom: 10px;
-  }
-  ol.stages > li::before {
-    content: counter(stage);
-    position: absolute;
-    left: 16px; top: 14px;
-    width: 26px; height: 26px;
-    border-radius: 50%;
-    background: rgba(77,171,247,0.18);
-    border: 1px solid var(--accent, #4dabf7);
-    color: #dce4ff;
-    font: 600 12px/24px "Segoe UI", sans-serif;
-    text-align: center;
-  }
-  ol.stages > li:focus {
-    outline: 2px solid #ffa94d;
-    outline-offset: 2px;
-  }
-  ol.stages h2 { font-size: 15.5px; margin-bottom: 2px; color: #fff; }
-  ol.stages .code {
-    font: 600 10.5px Consolas, monospace;
-    color: #ffd43b;
-    background: rgba(255,212,59,0.12);
-    border: 1px solid rgba(255,212,59,0.3);
-    border-radius: 4px;
-    padding: 0 6px;
-    margin-left: 6px;
-    vertical-align: 1px;
-  }
-  ol.stages p { font-size: 13.5px; color: #c3cdf1; }
-  .fork {
-    border-left: 4px dashed rgba(148,216,45,0.6) !important;
-  }
-  .fine { font-size: 12px; color: #8b97c4; margin-top: 26px; }
-  .fine a { color: #74c0fc; }
-  @media (prefers-color-scheme: light) {
-    body { background: #eef3fb; color: #1f2947; }
-    ol.stages > li { background: rgba(252,253,255,0.9); border-color: rgba(90,110,180,0.35); }
-    ol.stages > li::before { color: #24304f; }
-    ol.stages h2 { color: #141c36; }
-    ol.stages p { color: #33406b; }
-    .lead { color: #51619b; }
-    .hint, .fine { color: #6b7aa8; }
-    .backlink, .fine a { color: #1971c2; }
-  }
-</style>
+<link rel="stylesheet" href="css/lifecycle.css">
 </head>
 <body>
 <main>
@@ -205,17 +131,6 @@
   Firebird Project. Firebird&reg; is a registered trademark of the Firebird
   Foundation Incorporated.</p>
 </main>
-<script>
-  // arrow-key navigation between stations (Tab already works natively)
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    var items = Array.prototype.slice.call(document.querySelectorAll("ol.stages > li"));
-    var idx = items.indexOf(document.activeElement);
-    var next = e.key === "ArrowDown" ? Math.min(items.length - 1, idx + 1)
-                                     : Math.max(0, idx - 1);
-    items[next].focus();
-    e.preventDefault();
-  });
-</script>
+<script src="js/lifecycle.js"></script>
 </body>
 </html>

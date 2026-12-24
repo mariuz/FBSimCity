@@ -547,8 +547,15 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 - **Not done:** the remaining static panel templates are still assembled with
   `innerHTML` strings (they interpolate only model numbers and constants, now
   guarded by the CSP), and the Web Worker simulation option was not attempted.
-  `lifecycle.html` and the machine room have no CSP yet (inline `<style>` /
-  `<script>`, and the machine room needs `wasm-unsafe-eval` and blob workers).
+  the Web Worker simulation option is still open.
+- **Update:** `lifecycle.html`, `engine.html` and the machine room now carry a
+  CSP too. Their inline `<style>` and `<script>` blocks moved to
+  `css/lifecycle.css`, `css/engine.css` and `js/lifecycle.js`, so `script-src`
+  stays `'self'`; the machine room adds only `wasm-unsafe-eval` and blob
+  workers for the engine. Checked in a browser: the real engine boots and a
+  full Replicate runs under the policy. The one thing the CSP does block is the
+  engine's own `new Function()` row-builder; the engine catches that and falls
+  back, so `unsafe-eval` is deliberately not granted.
 ## Part 8 — Google Chrome UX, Core Web Vitals & Modern Web Platform Practices (`index.html`, `css/style.css`, `js/ui.js`)
 
 ### 30. [x] Native HTML `<dialog>` modals, Popover API, and keyboard focus management — *Completed*

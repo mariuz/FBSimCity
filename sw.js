@@ -1,4 +1,4 @@
-﻿/* FBSimCity service worker — makes the city installable and usable offline.
+/* FBSimCity service worker — makes the city installable and usable offline.
  *
  * Scope: same-origin GET requests for the city's own files only. It never
  * touches another origin, and it deliberately leaves /electric-firebird/
@@ -16,7 +16,7 @@ var CACHE = "fbsimcity-" + CACHE_VERSION;
 
 var SHELL = [
   "./", "index.html", "lifecycle.html", "engine.html", "manifest.webmanifest",
-  "css/style.css",
+  "css/style.css", "css/lifecycle.css", "css/engine.css", "js/lifecycle.js",
   "js/data.js", "js/camera.js", "js/sim.js", "js/render.js", "js/render-webgpu.js",
   "js/ui.js", "js/main.js",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"

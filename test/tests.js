@@ -1714,6 +1714,26 @@
       /row\.textContent = s\.log\[li\]\.msg/.test(usrc) && /logKey !== els\.log\._key/.test(usrc));
   }
 
+  /* The other three pages carry a CSP too. Their inline <style> and <script>
+   * were moved to files so script-src can stay at 'self'; the machine room
+   * additionally needs wasm-unsafe-eval and blob workers for the engine. */
+  function testSecondaryPages(lifeSrc, engineSrc, machineSrc) {
+    [["lifecycle.html", lifeSrc], ["engine.html", engineSrc], ["machine/index.html", machineSrc]]
+      .forEach(function (pg) {
+        var src = pg[1] || "";
+        var m = src.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/);
+        var csp = m ? m[1] : "";
+        t.ok(pg[0] + " has a CSP with script-src limited to its own origin",
+          !!m && /script-src 'self'/.test(csp) && !/script-src[^;]*'unsafe-(inline|eval)'/.test(csp) &&
+          /object-src 'none'/.test(csp) && /base-uri 'none'/.test(csp));
+        t.ok(pg[0] + " has no inline script or inline style block",
+          !/<script(?![^>]*\ssrc=)[^>]*>/.test(src) && !/<style[\s>]/.test(src));
+      });
+    t.ok("the machine room CSP allows the engine: wasm-unsafe-eval and blob workers, but not unsafe-eval",
+      /wasm-unsafe-eval/.test(machineSrc || "") && /worker-src 'self' blob:/.test(machineSrc || "") &&
+      !/'unsafe-eval'/.test(machineSrc || ""));
+  }
+
   function testPlatformPractices(msrc, usrc) {
     msrc = msrc || ""; usrc = usrc || "";
     var frameBody = (msrc.split("function frame(")[1] || "").split("// close-range orientation")[0];
@@ -1829,7 +1849,8 @@
       fetchText("../js/main.js"),
       fetchText("../js/ui.js"),
       fetchText("../manifest.webmanifest"),
-      fetchText("../sw.js")
+      fetchText("../sw.js"),
+      fetchText("../engine.html")
     ]).then(function (files) {
       window.__indexHtml = files[4];
       testPurity(files[0]);
@@ -1854,6 +1875,7 @@
       testRenderBackend(files[8], files[9], files[4]);
       testPlatformPractices(files[9], files[10]);
       testHardening(files[4], files[10]);
+      testSecondaryPages(files[3], files[13], files[5]);
       testInstallable(files[11], files[12], files[9], files[4]);
 
       return testShellFiles(files[12]).then(function () {
