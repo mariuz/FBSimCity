@@ -56,7 +56,120 @@
   }
 
   var want3d = false;
-  try { want3d = new URLSearchParams(location.search).get("renderer") === "webgpu"; } catch (e) { }
+  var wantWorker = false;
+  try {
+    var bootParams = new URLSearchParams(location.search);
+    want3d = bootParams.get("renderer") === "webgpu";
+    wantWorker = bootParams.get("worker") === "1";
+  } catch (e) { }
+
+  // Optional Web Worker simulation mode (?worker=1, roadmap item 29):
+  // Steps Sim.tick and runs long decision fast-forwards off the main thread.
+  var simWorker = null, workerReady = false, workerBusy = false;
+  var workerCallSeq = 0, workerCallbacks = {};
+  var WORKER_KNOB_KEYS = [
+    "queryRate", "updateRatio", "sweepEnabled", "sweepInterval",
+    "tempCacheLimit", "speed", "paused"
+  ];
+  var WORKER_MUTATORS = [
+    "setCacheSize", "setServerMode", "setStmtCacheRatio",
+    "spawnExplainedQuery", "spawnCursorStream", "spawnBlobStream",
+    "setWriteQueueMode", "enqueueWrite", "flushWriteQueue", "ingestTelemetry",
+    "setParallelWorkers", "setActiveSchema", "recomputeStatistics",
+    "degradeStatistics", "setIsolationMode", "setLockMode", "setForcedWrites",
+    "setGcPolicy", "setLongTxn", "startSweep", "burst",
+    "startTrace", "tracePrev", "traceNext", "traceAuto", "tracePause", "endTrace",
+    "startGbak", "startNbackup", "toggleLock", "restoreChain",
+    "startChallenge", "endChallenge",
+    "setReplMode", "setReplHealth", "replPruneAcked", "toggleLaggingSlot",
+    "replPromote", "replRewind", "setReplPoison", "replRetryDlq",
+    "setReplEncryption", "replCompactJournal", "replCheckSchema"
+  ];
+
+  function readWorkerKnobs() {
+    var out = {};
+    for (var i = 0; i < WORKER_KNOB_KEYS.length; i++) {
+      var k = WORKER_KNOB_KEYS[i];
+      out[k] = sim[k];
+    }
+    return out;
+  }
+
+  function mergeWorkerState(st, includeKnobs) {
+    if (!st) return;
+    var keys = Object.keys(st);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!includeKnobs && WORKER_KNOB_KEYS.indexOf(k) !== -1) continue;
+      sim[k] = st[k];
+    }
+  }
+
+  function enableSimWorker() {
+    if (!wantWorker || typeof Worker !== "function") return;
+    try {
+      var w = new Worker("js/sim-worker.js");
+      w.onmessage = function (ev) {
+        var msg = ev.data;
+        if (!msg) return;
+        if (msg.type === "ready") {
+          workerReady = true;
+          workerBusy = false;
+          document.body.dataset.simWorker = "active";
+        } else if (msg.type === "state") {
+          workerBusy = false;
+          if (msg.seq === workerCallSeq) mergeWorkerState(msg.state, false);
+        } else if (msg.type === "callResult") {
+          workerBusy = false;
+          if (msg.id === workerCallSeq) mergeWorkerState(msg.state, true);
+          var cb = workerCallbacks[msg.id];
+          if (cb) {
+            delete workerCallbacks[msg.id];
+            cb(msg.result);
+          }
+        }
+      };
+      w.onerror = function () {
+        workerReady = false;
+        workerBusy = false;
+        simWorker = null;
+        delete document.body.dataset.simWorker;
+      };
+      simWorker = w;
+      WORKER_MUTATORS.forEach(function (fnName) {
+        var orig = Sim[fnName];
+        if (typeof orig !== "function") return;
+        Sim[fnName] = function (target) {
+          var args = Array.prototype.slice.call(arguments, 1);
+          var res = orig.apply(Sim, arguments);
+          if (workerReady && simWorker && target === sim) {
+            var id = ++workerCallSeq;
+            simWorker.postMessage({
+              type: "call", id: id, fn: fnName, args: args, knobs: readWorkerKnobs()
+            });
+          }
+          return res;
+        };
+      });
+      Sim.isWorkerActive = function () { return !!(workerReady && simWorker); };
+      Sim.callWorker = function (fnName, args, done) {
+        if (!workerReady || !simWorker) {
+          var r = Sim[fnName].apply(Sim, [sim].concat(args || []));
+          if (done) done(r);
+          return;
+        }
+        var id = ++workerCallSeq;
+        if (done) workerCallbacks[id] = done;
+        simWorker.postMessage({
+          type: "call", id: id, fn: fnName, args: args || [], knobs: readWorkerKnobs()
+        });
+      };
+      w.postMessage({ type: "init", json: Sim.serialize(sim) });
+    } catch (e) {
+      simWorker = null;
+      workerReady = false;
+    }
+  }
 
   /* Canvas size comes from a ResizeObserver, never from the frame loop.
    * Reading clientWidth / clientHeight inside requestAnimationFrame forces a
@@ -348,7 +461,16 @@
     // no layout reads here: size changes arrive through the ResizeObserver
 
     var pt0 = devtools ? performance.now() : 0;
-    if (!sim.paused) Sim.tick(sim, dt * sim.speed);
+    if (workerReady && simWorker) {
+      if (!workerBusy) {
+        workerBusy = true;
+        simWorker.postMessage({
+          type: "tick", dt: dt, knobs: readWorkerKnobs(), seq: workerCallSeq
+        });
+      }
+    } else if (!sim.paused) {
+      Sim.tick(sim, dt * sim.speed);
+    }
     var pt1 = devtools ? performance.now() : 0;
 
     // camera follows a traced query
@@ -439,12 +561,14 @@
     }
   } catch (e) { }
 
+  enableSimWorker();
   requestAnimationFrame(frame);
 
   // debug/test hook (not part of the public surface)
   window.FBDebug = {
     cam: cam, clampCamera: clampCamera, fitCamera: fitCamera,
     zoomAt: zoomAt, WARM_SECONDS: WARM_SECONDS,
-    ZOOM_MIN: ZOOM_MIN, ZOOM_MAX: ZOOM_MAX
+    ZOOM_MIN: ZOOM_MIN, ZOOM_MAX: ZOOM_MAX,
+    isWorkerActive: function () { return !!(workerReady && simWorker); }
   };
 })();

@@ -227,18 +227,20 @@ python -m http.server 8000
 
 then open <http://localhost:8000/>.
 
-Optional 3D renderer: add `?renderer=webgpu` to use a Three.js
-`WebGPURenderer` backend (falling back to WebGL 2, and to the 2D canvas if
-neither starts). It is experimental, lazy-loaded from the vendored
-`js/vendor/three.webgpu.min.js` (three r187, MIT), and never touched unless
-you ask for it, so the default page still has no dependencies and makes no
-network calls.
+Optional 3D renderer & Web Worker simulation: add `?renderer=webgpu` to use a
+Three.js `WebGPURenderer` backend (falling back to WebGL 2, and to the 2D
+canvas if neither starts), or `?worker=1` to step the simulation model and
+decision fast-forwards inside a dedicated Web Worker (`js/sim-worker.js`). The
+3D layer is lazy-loaded from the vendored `js/vendor/three.webgpu.min.js`
+(three r187, MIT) and never touched unless you ask for it, so the default page
+still has no dependencies and makes no network calls.
 
 ## Code layout
 
 - `js/data.js` — the world: buildings, districts, descriptions (from the
   paper), roads, tour script
 - `js/sim.js` — the Firebird behavioral model (no rendering)
+- `js/sim-worker.js` — dedicated Web Worker runner for `?worker=1`
 - `js/render.js` — isometric canvas renderer (*structure is matte, meaning
   is neon*)
 - `js/ui.js` — control room, stats bar, info panel, guided tour

@@ -437,20 +437,22 @@ var UI = (function () {
     // district quick-jump pill bar (#district-jump)
     var jumpBar = $("district-jump");
     if (jumpBar) {
-      var jHtml = "";
+      var pills = [];
       FB.buildings.forEach(function (b) {
         var shortName = b.name.replace(/\s*\([^)]*\)\s*/g, "");
-        jHtml += "<button type='button' class='jump-pill' data-jump='" + b.id +
-          "' title='" + b.name + " (" + b.code + ")'>" + shortName + "</button>";
-      });
-      jumpBar.innerHTML = jHtml;
-      jumpBar.querySelectorAll("[data-jump]").forEach(function (btn) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "jump-pill";
+        btn.setAttribute("data-jump", b.id);
+        btn.title = b.name + " (" + b.code + ")";
+        btn.textContent = shortName;
         btn.addEventListener("click", function () {
-          var id = btn.getAttribute("data-jump");
-          showBuilding(id);
-          if (onFocus) onFocus(id, 1.3);
+          showBuilding(b.id);
+          if (onFocus) onFocus(b.id, 1.3);
         });
+        pills.push(btn);
       });
+      jumpBar.replaceChildren.apply(jumpBar, pills);
     }
 
     // collapsible control room — the city gets the screen back
@@ -633,7 +635,24 @@ var UI = (function () {
     var calm = false;
     try { calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { }
     if (typeof document.startViewTransition === "function" && !calm) {
-      try { document.startViewTransition(change); return; } catch (e) { }
+      var done = false;
+      var runOnce = function () {
+        if (done) return;
+        done = true;
+        change();
+      };
+      try {
+        var vt = document.startViewTransition(runOnce);
+        setTimeout(function () {
+          if (!done) {
+            if (vt && typeof vt.skipTransition === "function") {
+              try { vt.skipTransition(); } catch (e) { }
+            }
+            runOnce();
+          }
+        }, 120);
+        return;
+      } catch (e) { }
     }
     change();
   }
@@ -779,9 +798,16 @@ var UI = (function () {
     syncInspectorTabs();
   }
 
+  function mkEl(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
   function renderDecisions() {
     var body = $("decide-body"), s = simRef;
-    var html = "";
+    var nodes = [];
 
     if (s.verdict) {
       var vdef = challengeById(s.verdict.id);
@@ -789,69 +815,84 @@ var UI = (function () {
       vdef.options.forEach(function (o) {
         if (o.id === s.verdict.choice) chosen = o;
       });
-      html += "<p class='decide-chose'>You chose: <b>" + chosen.label + "</b></p>";
-      html += "<div class='verdict'>";
-      s.verdict.lines.forEach(function (l) { html += "<p>" + l + "</p>"; });
-      html += "</div>";
-      html += "<div class='panel-actions'><button class='act' data-back='1'>" +
-        "Back to the list</button></div>";
-    } else if (s.challenge) {
-      var def = challengeById(s.challenge.id);
-      html += "<h4>" + def.title + "</h4>";
-      html += "<p>" + def.situation + "</p>";
-      html += "<p class='fine decide-live'>The city is still running while " +
-        "you decide.</p>";
-      html += "<div class='decide-options'>";
-      def.options.forEach(function (o) {
-        html += "<button class='decide-opt' data-choice='" + o.id + "'>" +
-          "<b>" + o.label + "</b><span>" + o.detail + "</span></button>";
+      var choseP = mkEl("p", "decide-chose", "You chose: ");
+      choseP.appendChild(mkEl("b", null, chosen ? chosen.label : s.verdict.choice));
+      nodes.push(choseP);
+      var vBox = mkEl("div", "verdict");
+      s.verdict.lines.forEach(function (l) {
+        vBox.appendChild(mkEl("p", null, l));
       });
-      html += "</div>";
-    } else {
-      html += "<p class='fine'>Seven situations where Firebird hands you a " +
-        "genuinely hard call. Both answers cost something, and the verdict " +
-        "is measured from what actually happens in the model.</p>";
-      html += "<div class='decide-options'>";
-      FB.challenges.forEach(function (c) {
-        html += "<button class='decide-opt' data-start='" + c.id + "'>" +
-          "<b>" + c.title + "</b></button>";
-      });
-      html += "</div>";
-    }
-    body.innerHTML = html;
-
-    body.querySelectorAll("[data-start]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        Sim.startChallenge(simRef, b.getAttribute("data-start"));
-        renderDecisions();
-      });
-    });
-    body.querySelectorAll("[data-choice]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        if (body.getAttribute("aria-busy") === "true") return;
-        var ch = b.getAttribute("data-choice");
-        // paint "measuring" first, then do the heavy fast-forward
-        body.setAttribute("aria-busy", "true");
-        body.querySelectorAll("[data-choice]").forEach(function (x) { x.disabled = true; });
-        b.textContent = "Measuring the consequence…";
-        afterPaint(function () {
-          try {
-            Sim.answerChallenge(simRef, ch);
-            recordTelemetryEvent("Decision: " + ch, "#fcc419");
-          } finally {
-            body.removeAttribute("aria-busy");
-          }
-          renderDecisions();
-        });
-      });
-    });
-    var back = body.querySelector("[data-back]");
-    if (back) {
-      back.addEventListener("click", function () {
+      nodes.push(vBox);
+      var actWrap = mkEl("div", "panel-actions");
+      var backBtn = mkEl("button", "act", "Back to the list");
+      backBtn.setAttribute("data-back", "1");
+      backBtn.addEventListener("click", function () {
         Sim.endChallenge(simRef);
         renderDecisions();
       });
+      actWrap.appendChild(backBtn);
+      nodes.push(actWrap);
+    } else if (s.challenge) {
+      var def = challengeById(s.challenge.id);
+      nodes.push(mkEl("h4", null, def.title));
+      nodes.push(mkEl("p", null, def.situation));
+      nodes.push(mkEl("p", "fine decide-live", "The city is still running while you decide."));
+      var optBox = mkEl("div", "decide-options");
+      var optBtns = [];
+      def.options.forEach(function (o) {
+        var btn = mkEl("button", "decide-opt");
+        btn.setAttribute("data-choice", o.id);
+        btn.appendChild(mkEl("b", null, o.label));
+        btn.appendChild(mkEl("span", null, o.detail));
+        btn.addEventListener("click", function () {
+          if (body.getAttribute("aria-busy") === "true") return;
+          var ch = o.id;
+          body.setAttribute("aria-busy", "true");
+          optBtns.forEach(function (x) { x.disabled = true; });
+          btn.textContent = "Measuring the consequence…";
+          var finishDecision = function () {
+            recordTelemetryEvent("Decision: " + ch, "#fcc419");
+            body.removeAttribute("aria-busy");
+            renderDecisions();
+          };
+          if (typeof Sim.isWorkerActive === "function" && Sim.isWorkerActive() &&
+              typeof Sim.callWorker === "function") {
+            Sim.callWorker("answerChallenge", [ch], finishDecision);
+          } else {
+            afterPaint(function () {
+              try {
+                Sim.answerChallenge(simRef, ch);
+                recordTelemetryEvent("Decision: " + ch, "#fcc419");
+              } finally {
+                body.removeAttribute("aria-busy");
+              }
+              renderDecisions();
+            });
+          }
+        });
+        optBtns.push(btn);
+        optBox.appendChild(btn);
+      });
+      nodes.push(optBox);
+    } else {
+      nodes.push(mkEl("p", "fine",
+        "Seven situations where Firebird hands you a genuinely hard call. " +
+        "Both answers cost something, and the verdict is measured from what " +
+        "actually happens in the model."));
+      var listBox = mkEl("div", "decide-options");
+      FB.challenges.forEach(function (c) {
+        var sBtn = mkEl("button", "decide-opt");
+        sBtn.setAttribute("data-start", c.id);
+        sBtn.appendChild(mkEl("b", null, c.title));
+        sBtn.addEventListener("click", function () {
+          Sim.startChallenge(simRef, c.id);
+          renderDecisions();
+        });
+        listBox.appendChild(sBtn);
+      });
+      nodes.push(listBox);
     }
+    body.replaceChildren.apply(body, nodes);
   }
 
   function challengeById(id) {
@@ -866,7 +907,7 @@ var UI = (function () {
   // from real elapsed time in the model, so the parts sum to the whole.
 
   var LAT_LABELS = {
-    compile: "Parse &amp; compile (DSQL, CMP)",
+    compile: "Parse & compile (DSQL, CMP)",
     cacheHit: "Page cache",
     diskRead: "Disk reads (cache misses)",
     sortSpill: "Sorting (incl. spills)",
@@ -883,14 +924,23 @@ var UI = (function () {
     var p = Sim.latencyProfile(simRef);
     var body = $("latency-body");
     if (!p) {
-      body.innerHTML = "<p class='fine'>No completed queries yet — let the " +
-        "city run for a moment.</p>";
+      var emptyKey = "empty";
+      if (body._latKey === emptyKey) return;
+      body._latKey = emptyKey;
+      body.replaceChildren(mkEl("p", "fine",
+        "No completed queries yet — let the city run for a moment."));
       return;
     }
-    var html = "<p class='fine'>Mean work per query over the last <b>" + p.n +
-      "</b> completed trips — <b>" + p.workTotal.toFixed(2) + "s</b> of " +
-      "engine work each.</p><div class='latbars'>";
-    // biggest contributor first — that is the one worth arguing with
+    var sig = p.n + "|" + p.workTotal.toFixed(3) + "|" + p.mean.travel.toFixed(3);
+    if (body._latKey === sig) return;
+    body._latKey = sig;
+
+    var lead = mkEl("p", "fine");
+    lead.append("Mean work per query over the last ", mkEl("b", null, String(p.n)),
+      " completed trips — ", mkEl("b", null, p.workTotal.toFixed(2) + "s"),
+      " of engine work each.");
+
+    var bars = mkEl("div", "latbars");
     var keys = p.workKeys.slice().sort(function (a, b) {
       return p.mean[b] - p.mean[a];
     });
@@ -898,23 +948,29 @@ var UI = (function () {
       var v = p.mean[k];
       var pct = p.workTotal > 0 ? (v / p.workTotal) * 100 : 0;
       if (v < 0.001) return;
-      html += "<div class='latrow'>" +
-        "<span class='latname'>" + LAT_LABELS[k] + "</span>" +
-        "<span class='latbar'><i style='width:" + pct.toFixed(1) + "%'></i></span>" +
-        "<span class='latval'>" + v.toFixed(2) + "s <b>" +
-        pct.toFixed(0) + "%</b></span></div>";
+      var row = mkEl("div", "latrow");
+      var bar = mkEl("span", "latbar");
+      var fill = mkEl("i");
+      fill.style.width = pct.toFixed(1) + "%";
+      bar.appendChild(fill);
+      var val = mkEl("span", "latval", v.toFixed(2) + "s ");
+      val.appendChild(mkEl("b", null, pct.toFixed(0) + "%"));
+      row.append(mkEl("span", "latname", LAT_LABELS[k]), bar, val);
+      bars.appendChild(row);
     });
-    html += "</div>";
-    html += "<p class='fine'>Shrink the page cache and watch disk reads take " +
-      "over. Drop sort memory and the sort bar grows. Switch replication to " +
-      "synchronous and a new bar appears that was not there before.</p>";
-    html += "<p class='fine excluded'><b>Excluded:</b> " +
-      p.mean.travel.toFixed(2) + "s per query is spent moving between " +
-      "districts. That is a property of drawing a city, not of running a " +
-      "database — a real query does not walk anywhere — so it is kept out " +
-      "of the percentages above rather than allowed to dominate them.</p>";
-    html += correctionLink("the latency model");
-    body.innerHTML = html;
+
+    var note = mkEl("p", "fine",
+      "Shrink the page cache and watch disk reads take over. Drop sort memory " +
+      "and the sort bar grows. Switch replication to synchronous and a new " +
+      "bar appears that was not there before.");
+    var excl = mkEl("p", "fine excluded");
+    excl.append(mkEl("b", null, "Excluded:"), " " + p.mean.travel.toFixed(2) +
+      "s per query is spent moving between districts. That is a property of " +
+      "drawing a city, not of running a database — a real query does not walk " +
+      "anywhere — so it is kept out of the percentages above rather than " +
+      "allowed to dominate them.");
+
+    body.replaceChildren(lead, bars, note, excl, correctionNode("the latency model"));
   }
 
   // ---- correction links ------------------------------------------------
@@ -923,7 +979,7 @@ var UI = (function () {
   // that a single click rather than a research project. No tracking of any
   // kind is attached to these links.
 
-  function correctionLink(what) {
+  function correctionUrl(what) {
     var title = encodeURIComponent("Model correction: " + what);
     var body = encodeURIComponent(
       "**What FBSimCity shows**\n\n(what the model does today)\n\n" +
@@ -931,8 +987,22 @@ var UI = (function () {
       "**Source**\n\n(a file in FirebirdSQL/firebird, a doc, or your own " +
       "experience — all welcome)\n\n---\n" +
       "Subject: " + what + "\nVersion: v" + FB.VERSION + "\n");
-    return "<p class='fine correction'><a href='https://github.com/mariuz/" +
-      "FBSimCity/issues/new?title=" + title + "&body=" + body +
+    return "https://github.com/mariuz/FBSimCity/issues/new?title=" + title +
+      "&body=" + body;
+  }
+
+  function correctionNode(what) {
+    var p = mkEl("p", "fine correction");
+    var a = mkEl("a", null, "Something wrong here? Report it \u2192");
+    a.href = correctionUrl(what);
+    a.target = "_blank";
+    a.rel = "noopener";
+    p.appendChild(a);
+    return p;
+  }
+
+  function correctionLink(what) {
+    return "<p class='fine correction'><a href='" + correctionUrl(what) +
       "' target='_blank' rel='noopener'>Something wrong here? Report it &rarr;</a></p>";
   }
 

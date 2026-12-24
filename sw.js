@@ -17,7 +17,8 @@ var CACHE = "fbsimcity-" + CACHE_VERSION;
 var SHELL = [
   "./", "index.html", "lifecycle.html", "engine.html", "manifest.webmanifest",
   "css/style.css", "css/lifecycle.css", "css/engine.css", "js/lifecycle.js",
-  "js/data.js", "js/camera.js", "js/sim.js", "js/render.js", "js/render-webgpu.js",
+  "js/data.js", "js/camera.js", "js/sim.js", "js/sim-worker.js",
+  "js/render.js", "js/render-webgpu.js",
   "js/ui.js", "js/main.js",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"
 ];

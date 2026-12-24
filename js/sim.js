@@ -2712,9 +2712,72 @@ var Sim = (function () {
     }
   }
 
+  /* Serialize the entire simulation state (including PRNG state, active
+   * particles, cache buffers, version chains, and intra-state particle
+   * references like tracedQ / lockHolder / waiters) to a JSON string. */
+  function serialize(s) {
+    var tracedIdx = s.tracedQ ? s.particles.indexOf(s.tracedQ) : -1;
+    var lockRefs = [];
+    var savedTraced = s.tracedQ;
+    var savedHolders = [], savedWaiters = [];
+    for (var i = 0; i < s.tables.length; i++) {
+      var tb = s.tables[i];
+      savedHolders.push(tb.lockHolder);
+      savedWaiters.push(tb.waiters);
+      var wIdxs = [];
+      for (var j = 0; j < tb.waiters.length; j++) {
+        var wi = s.particles.indexOf(tb.waiters[j]);
+        if (wi >= 0) wIdxs.push(wi);
+      }
+      lockRefs.push({
+        holder: tb.lockHolder ? s.particles.indexOf(tb.lockHolder) : -1,
+        waiters: wIdxs
+      });
+      tb.lockHolder = null;
+      tb.waiters = [];
+    }
+    s.tracedQ = null;
+    var json;
+    try {
+      json = JSON.stringify({ state: s, tracedIdx: tracedIdx, lockRefs: lockRefs });
+    } finally {
+      s.tracedQ = savedTraced;
+      for (var k = 0; k < s.tables.length; k++) {
+        s.tables[k].lockHolder = savedHolders[k];
+        s.tables[k].waiters = savedWaiters[k];
+      }
+    }
+    return json;
+  }
+
+  function deserialize(raw) {
+    var env = typeof raw === "string" ? JSON.parse(raw) : raw;
+    var st = env && env.state ? env.state : env;
+    if (env && typeof env.tracedIdx === "number" && env.tracedIdx >= 0) {
+      st.tracedQ = st.particles[env.tracedIdx] || null;
+    } else {
+      st.tracedQ = null;
+    }
+    if (env && Array.isArray(env.lockRefs)) {
+      for (var i = 0; i < env.lockRefs.length && i < st.tables.length; i++) {
+        var lr = env.lockRefs[i];
+        st.tables[i].lockHolder = (lr.holder >= 0 && st.particles[lr.holder]) || null;
+        var ws = [];
+        for (var j = 0; j < lr.waiters.length; j++) {
+          var p = st.particles[lr.waiters[j]];
+          if (p) ws.push(p);
+        }
+        st.tables[i].waiters = ws;
+      }
+    }
+    return st;
+  }
+
   return {
     create: create,
     rnd: rnd,
+    serialize: serialize,
+    deserialize: deserialize,
     tick: tick,
     warm: warm,
     setCacheSize: setCacheSize,

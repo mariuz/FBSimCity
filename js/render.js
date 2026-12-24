@@ -130,7 +130,7 @@ var Render = (function () {
 
   // ---------------------------------------------------------------------
 
-  function drawGround(ctx, cam, cw, ch, s) {
+  function drawGround(ctx, cam, cw, ch, s, time) {
     // backdrop
     var g = ctx.createLinearGradient(0, 0, 0, ch);
     g.addColorStop(0, T.bgTop);
@@ -174,10 +174,11 @@ var Render = (function () {
       }
       ctx.stroke();
     });
-    // center dashes
+    // center dashes (animated data-bus flow unless prefers-reduced-motion is active)
     ctx.strokeStyle = T.roadDash;
     ctx.lineWidth = Math.max(1, 1.5 * cam.zoom);
     ctx.setLineDash([6 * cam.zoom, 8 * cam.zoom]);
+    ctx.lineDashOffset = (!calm && time) ? -((time * 22 * cam.zoom) % (14 * cam.zoom)) : 0;
     FB.roads.forEach(function (seq) {
       ctx.beginPath();
       for (var i = 0; i < seq.length; i++) {
@@ -188,6 +189,7 @@ var Render = (function () {
       ctx.stroke();
     });
     ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
 
     // Prepared statement cache expressway (Y-Valve -> Execution Hall)
     if (s && s.stmtCacheRatio > 0) {
@@ -198,11 +200,25 @@ var Render = (function () {
       ctx.strokeStyle = "rgba(192,132,252," + (0.28 + s.stmtCacheRatio * 0.48) + ")";
       ctx.lineWidth = Math.max(1.5, 4 * cam.zoom);
       ctx.setLineDash([7 * cam.zoom, 5 * cam.zoom]);
+      ctx.lineDashOffset = (!calm && time) ? -((time * 38 * cam.zoom) % (12 * cam.zoom)) : 0;
       ctx.beginPath();
       ctx.moveTo(pYv[0], pYv[1]);
       ctx.lineTo(pEx[0], pEx[1]);
       ctx.stroke();
       ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+      if (!calm && time) {
+        var speed = 0.45 + s.stmtCacheRatio * 0.55;
+        for (var ep = 0; ep < 2; ep++) {
+          var u = ((time * speed) + ep * 0.5) % 1;
+          var px = pYv[0] + (pEx[0] - pYv[0]) * u;
+          var py = pYv[1] + (pEx[1] - pYv[1]) * u;
+          ctx.fillStyle = "rgba(216,180,254," + (0.45 + s.stmtCacheRatio * 0.45) + ")";
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(1.8, 3.0 * cam.zoom), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
       if (cam.zoom > 0.6) {
         var pMid = proj(cam, (yv.x + ex.x) / 2, (yv.y + ex.y) / 2 + 1.1, 0);
         ctx.fillStyle = "#c084fc";
@@ -1153,7 +1169,7 @@ var Render = (function () {
 
   function draw(ctx, cam, s, cw, ch, hoverId, selectedId, time) {
     lastSim = s;
-    drawGround(ctx, cam, cw, ch, s);
+    drawGround(ctx, cam, cw, ch, s, time);
     drawStorage(ctx, cam, s);
     drawDelta(ctx, cam, s);
     drawReplica(ctx, cam, s);
@@ -1164,7 +1180,7 @@ var Render = (function () {
       adapter3d.draw(cam, list, s, {
         TW: TW, TH: TH, TZ: TZ, slabColor: slabColor,
         PHASE_COLORS: PHASE_COLORS, particleShape: particleShape,
-        theme: themeName, calm: calm
+        theme: themeName, calm: calm, time: time || 0
       });
       var oc = overlayCtx;
       oc.save();

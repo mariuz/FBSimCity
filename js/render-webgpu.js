@@ -1,4 +1,4 @@
-/* FBSimCity — optional Three.js WebGPU backend (roadmap items 25 and 26).
+/* FBSimCity — optional Three.js WebGPU backend (roadmap items 25, 26 and 27).
  *
  * Off by default. The page stays a dependency-free static page that makes no
  * network calls; this file only does anything when the visitor opts in with
@@ -57,10 +57,15 @@ var Render3D = (function () {
   var SHADOW_PAD = [0.28, 0.14, 0.0];         // penumbra rings, outermost first
   var SHADOW_ALPHA = [0.10, 0.10, 0.16];
   var MAX_SHADOWS = 128, MAX_GLOWS = 8000;
-  var shadowMeshes = [], shadowCount = [0, 0, 0], shadowTotal = 0;
-  var glow = null, glowN = 0, glowTex = null;
+  var shadowMeshes = [], shadowCount = [0, 0, 0], shadowTotal = 0, roofShadowTotal = 0;
+  var glow = null, glowN = 0, glowTex = null, roadPulseCount = 0;
   var hpx = new Float32Array(8), hpy = new Float32Array(8);
   var hord = new Int32Array(8), hull = new Int32Array(16);
+  var casterX = new Float32Array(MAX_SHADOWS), casterY = new Float32Array(MAX_SHADOWS);
+  var casterW = new Float32Array(MAX_SHADOWS), casterD = new Float32Array(MAX_SHADOWS);
+  var casterH = new Float32Array(MAX_SHADOWS), casterN = 0;
+  var cax = new Float32Array(24), cay = new Float32Array(24);
+  var cbx = new Float32Array(24), cby = new Float32Array(24);
 
   /* Palette values are sRGB; the shader works in linear light. */
   function srgbToLinear(c) {
@@ -155,6 +160,11 @@ var Render3D = (function () {
 
   function addShadow(x, y, w, d, h) {
     if (h < 0.25 || shadowTotal >= MAX_SHADOWS) { return; }
+    if (casterN < MAX_SHADOWS) {
+      casterX[casterN] = x; casterY[casterN] = y;
+      casterW[casterN] = w; casterD[casterN] = d;
+      casterH[casterN] = h; casterN++;
+    }
     shadowTotal++;
     var vx = SUN_X * h, vy = SUN_Y * h;
     for (var l = 0; l < 3; l++) {
@@ -173,6 +183,116 @@ var Render3D = (function () {
         o += 9;
       }
       shadowCount[l] = o / 9;
+    }
+  }
+
+  /* Sutherland-Hodgman half-plane clip on preallocated float buffers.
+   * axis: 0 for X, 1 for Y; dir: 1 for >= edge, -1 for <= edge. */
+  function clipEdge(ix, iy, n, ox, oy, axis, edge, dir) {
+    if (n < 3) return 0;
+    var out = 0;
+    var px = ix[n - 1], py = iy[n - 1];
+    var pv = axis === 0 ? px : py;
+    var pin = (pv - edge) * dir >= 0;
+    for (var i = 0; i < n; i++) {
+      var cx = ix[i], cy = iy[i];
+      var cv = axis === 0 ? cx : cy;
+      var cin = (cv - edge) * dir >= 0;
+      if (cin !== pin) {
+        var t = (edge - pv) / ((cv - pv) || 1e-12);
+        ox[out] = px + (cx - px) * t;
+        oy[out] = py + (cy - py) * t;
+        out++;
+      }
+      if (cin) {
+        ox[out] = cx; oy[out] = cy;
+        out++;
+      }
+      px = cx; py = cy; pv = cv; pin = cin;
+    }
+    return out;
+  }
+
+  /* Cast shadows from taller buildings and bloated version towers onto the
+   * roofs of shorter neighbours at z = rh + 0.02 (zero allocations). */
+  function addRoofShadows() {
+    var pMax = SHADOW_PAD[0];
+    for (var ci = 0; ci < casterN; ci++) {
+      var cx = casterX[ci], cy = casterY[ci], cw = casterW[ci], cd = casterD[ci], ch = casterH[ci];
+      for (var ri = 0; ri < casterN; ri++) {
+        if (ci === ri) continue;
+        var rh = casterH[ri];
+        if (ch <= rh + 0.12) continue;
+        var dh = ch - rh;
+        var vx = SUN_X * dh, vy = SUN_Y * dh;
+        var rx = casterX[ri], ry = casterY[ri], rw = casterW[ri], rd = casterD[ri];
+        var sx0 = Math.min(cx, cx + vx) - pMax, sx1 = Math.max(cx + cw, cx + cw + vx) + pMax;
+        var sy0 = Math.min(cy, cy + vy) - pMax, sy1 = Math.max(cy + cd, cy + cd + vy) + pMax;
+        if (sx1 <= rx || sx0 >= rx + rw || sy1 <= ry || sy0 >= ry + rd) continue;
+        var hit = false;
+        var rz = rh + 0.02;
+        for (var l = 0; l < 3; l++) {
+          var p = SHADOW_PAD[l];
+          var x0 = cx - p, y0 = cy - p, x1 = cx + cw + p, y1 = cy + cd + p;
+          hpx[0] = x0; hpy[0] = y0; hpx[1] = x1; hpy[1] = y0;
+          hpx[2] = x1; hpy[2] = y1; hpx[3] = x0; hpy[3] = y1;
+          for (var q = 0; q < 4; q++) { hpx[4 + q] = hpx[q] + vx; hpy[4 + q] = hpy[q] + vy; }
+          var m = hullOf8();
+          for (var vi = 0; vi < m; vi++) { cax[vi] = hpx[hull[vi]]; cay[vi] = hpy[hull[vi]]; }
+          var n = clipEdge(cax, cay, m, cbx, cby, 0, rx, 1);
+          n = clipEdge(cbx, cby, n, cax, cay, 0, rx + rw, -1);
+          n = clipEdge(cax, cay, n, cbx, cby, 1, ry, 1);
+          n = clipEdge(cbx, cby, n, cax, cay, 1, ry + rd, -1);
+          if (n < 3) continue;
+          hit = true;
+          var attr = shadowMeshes[l].geometry.attributes.position, a = attr.array;
+          var o = shadowCount[l] * 9;
+          for (var ti = 1; ti < n - 1 && o + 9 <= a.length; ti++) {
+            a[o] = cax[0]; a[o + 1] = cay[0]; a[o + 2] = rz;
+            a[o + 3] = cax[ti]; a[o + 4] = cay[ti]; a[o + 5] = rz;
+            a[o + 6] = cax[ti + 1]; a[o + 7] = cay[ti + 1]; a[o + 8] = rz;
+            o += 9;
+          }
+          shadowCount[l] = o / 9;
+        }
+        if (hit) roofShadowTotal++;
+      }
+    }
+  }
+
+  /* Animated data-bus lane pulses along FB.roads and StatementCacheSize
+   * expressway pulses between Y-Valve and Execution Hall (suppressed under
+   * prefers-reduced-motion / api.calm). */
+  function addRoadPulses(s, api) {
+    if (api.calm || typeof FB !== "object" || !FB.roads || !FB.stations) return;
+    var time = api.time || 0;
+    var busRgb = linear("#38bdf8");
+    var rateScale = Math.min(1.4, 0.35 + ((s && s.queryRate) || 6) * 0.05);
+    for (var ri = 0; ri < FB.roads.length; ri++) {
+      var seq = FB.roads[ri];
+      for (var si = 0; si < seq.length - 1; si++) {
+        if (glowN >= MAX_GLOWS) return;
+        var p0 = FB.stations[seq[si]], p1 = FB.stations[seq[si + 1]];
+        if (!p0 || !p1) continue;
+        var u = ((time * 0.38 * rateScale) + ri * 0.19 + si * 0.31) % 1;
+        var px = p0.x + (p1.x - p0.x) * u;
+        var py = p0.y + (p1.y - p0.y) * u;
+        put(glow, glowN++, px, py, 0.04, 0.65, 0.65, 1, busRgb, 0.42);
+        roadPulseCount++;
+      }
+    }
+    if (s && s.stmtCacheRatio > 0 && FB.stations.yvalve && FB.stations.exec) {
+      var yv = FB.stations.yvalve, ex = FB.stations.exec;
+      var cacheRgb = linear("#c084fc");
+      var nPulses = Math.max(2, Math.round(2 + s.stmtCacheRatio * 3));
+      var spd = 0.5 + s.stmtCacheRatio * 0.6;
+      for (var k = 0; k < nPulses && glowN < MAX_GLOWS; k++) {
+        var cu = ((time * spd) + k / nPulses) % 1;
+        var cx2 = yv.x + (ex.x - yv.x) * cu;
+        var cy2 = yv.y + (ex.y - yv.y) * cu;
+        put(glow, glowN++, cx2, cy2, 0.06, 1.05, 1.05, 1, cacheRgb, 0.55 + s.stmtCacheRatio * 0.45);
+        roadPulseCount++;
+      }
     }
   }
 
@@ -262,13 +382,15 @@ var Render3D = (function () {
     mesh.instanceColor.needsUpdate = true;
   }
 
-  /* api: { TW, TH, TZ, slabColor, PHASE_COLORS, particleShape } from Render */
+  /* api: { TW, TH, TZ, slabColor, PHASE_COLORS, particleShape, theme, calm, time } from Render */
   function draw(cam, list, s, api) {
     if (!ready) return;
-    boxN = 0; dropped = 0; glowN = 0; shadowTotal = 0;
+    boxN = 0; dropped = 0; glowN = 0; shadowTotal = 0; roofShadowTotal = 0;
+    casterN = 0; roadPulseCount = 0;
     shapeN.circle = shapeN.diamond = shapeN.xburst = 0;
     shadowCount[0] = shadowCount[1] = shadowCount[2] = 0;
     var day = api.theme === "day";
+    var calm = !!api.calm;
     setCamera(cam, api.TW, api.TH, api.TZ);
     for (var i = 0; i < list.length; i++) {
       var d = list[i];
@@ -282,6 +404,8 @@ var Render3D = (function () {
         addParticle(d.q, api.PHASE_COLORS, api.particleShape(d.q));
       }
     }
+    addRoofShadows();
+    addRoadPulses(s, api);
     flush(boxes, boxN);
     flush(shapes.circle, shapeN.circle);
     flush(shapes.diamond, shapeN.diamond);
@@ -296,8 +420,8 @@ var Render3D = (function () {
       shadowMeshes[sl].material.opacity = SHADOW_ALPHA[sl] * (day ? 1.6 : 2.6);
     }
     // additive light reads as light on the dark theme and as a smudge on the
-    // light one, so it is toned right down there
-    glow.material.opacity = day ? 0.22 : 0.85;
+    // light one, and is toned down under prefers-reduced-motion
+    glow.material.opacity = (day ? 0.22 : 0.85) * (calm ? 0.65 : 1);
     renderer.render(scene, camera);
   }
 
@@ -335,7 +459,7 @@ var Render3D = (function () {
           depthWrite: false, side: THREE.DoubleSide }), MAX_GLOWS);
         for (var sl = 0; sl < 3; sl++) {
           var sgeo = new THREE.BufferGeometry();
-          var spos = new THREE.BufferAttribute(new Float32Array(MAX_SHADOWS * 6 * 9), 3);
+          var spos = new THREE.BufferAttribute(new Float32Array(MAX_SHADOWS * 16 * 9), 3);
           spos.setUsage(THREE.DynamicDrawUsage);
           sgeo.setAttribute("position", spos);
           var sm = new THREE.Mesh(sgeo, new THREE.MeshBasicMaterial({
@@ -370,7 +494,8 @@ var Render3D = (function () {
     stats: function () {
       var info = renderer && renderer.info && renderer.info.render;
       return {
-        shadows: shadowTotal, glows: glowN,
+        shadows: shadowTotal, roofShadows: roofShadowTotal,
+        roadPulses: roadPulseCount, glows: glowN,
         boxes: boxN, circles: shapeN.circle, diamonds: shapeN.diamond,
         crosses: shapeN.xburst, dropped: dropped, kind: kind,
         drawCalls: info ? (info.drawCalls !== undefined ? info.drawCalls : info.calls) : null

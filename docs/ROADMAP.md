@@ -460,7 +460,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 - **Not done:** the Page Cache Plaza slots and Database File page cells are
   still drawn by the 2D ground pass; moving them to 3D means splitting that
   pass and is left for a later item.
-### 27. [~] TSL (Three.js Shading Language) procedural shaders, soft shadows & emissive bloom — *Partly done*
+### 27. [x] TSL (Three.js Shading Language) procedural shaders, soft shadows & emissive bloom — *Completed*
 - **Improvement:**
   - Use Three.js Node Material / TSL shaders for:
     - Animated data-bus road lanes and `StatementCacheSize` expressway pulses,
@@ -473,26 +473,31 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 
 ---
 
-- **Done (in `?renderer=webgpu` mode):**
-  - **Shadows:** every building and version tower casts a soft planar shadow
-    along a fixed sun direction — the exact outline of the box swept along the
-    sun vector (a convex hull), drawn as three rings of growing padding for a
-    penumbra. A tower grown tall with record versions throws a proportionally
-    long shadow.
+- **Completed (in `?renderer=webgpu` mode and 2D):**
+  - **Ground and roof-to-roof shadows:** every building and version tower casts
+    a soft planar shadow along a fixed sun direction — the exact outline of the
+    box swept along the sun vector (a convex hull), drawn as three rings of
+    growing padding for a penumbra. Taller buildings and bloated `Record
+    Version Towers` also clip their swept hulls (via zero-allocation
+    Sutherland-Hodgman half-plane clipping) onto the roofs of shorter
+    neighbours (`z = rh + 0.02`).
+  - **Animated data-bus lanes & `StatementCacheSize` expressway pulses:** both
+    the 2D ground pass and the 3D instanced glow layer travel directional
+    data-bus pulses along `FB.roads` and bright violet shortcut pulses along
+    the `Y-Valve → Execution Hall` `StatementCacheSize` expressway, suppressed
+    automatically under `prefers-reduced-motion`.
   - **Emissive glow:** each query particle sits in an additive pool of light on
     the ground (a generated radial-gradient texture, additive blending), tinted
     by its phase colour: cyan SQL, violet BLR, green results, red rollbacks.
-    Toned down on the Daylight theme, where additive light reads as a smudge.
-- **Deliberately not done:** TSL node materials and a post-processing bloom
-  pass. The 3D layer is a transparent canvas over the 2D ground, and a
-  full-screen bloom over a transparent target does not composite cleanly; the
-  glow pools give the same read without it. Lit materials were avoided too: the
-  isometric view matrix is not orthonormal, so view-space lighting would skew
-  every normal, which is why the shadows are analytic rather than shadow-mapped.
-- **Still open:** animated data-bus road lanes and `StatementCacheSize`
-  expressway pulses, shadows falling onto other buildings (they land on the
-  ground only), and any `prefers-reduced-motion` handling beyond what exists
-  (nothing here animates).
+    Toned down on the Daylight theme and under `prefers-reduced-motion`.
+- **Architecture note:** TSL node materials, lit materials, and a full-screen
+  post-processing bloom pass are avoided deliberately: the 3D layer is a
+  transparent canvas over the 2D ground (where full-screen bloom does not
+  composite cleanly), and the isometric view matrix is non-orthonormal (which
+  would skew view-space surface normals), so analytic swept-hull shadows and
+  instanced additive glow pools achieve exact isometric parity without
+  distortion.
+
 ## Part 7 — Code Review Findings & Architecture Hardening (`js/sim.js`, `js/ui.js`, `js/render.js`)
 
 ### 28. [x] Deterministic PRNG seeding (`Sim.create({ seed })`), state serialization & zero-allocation hot loops — *Completed*
@@ -511,7 +516,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
   - Reuse pre-allocated drawable pools and in-place compaction in
     `moveParticles()` to eliminate 60 Hz GC pauses.
 
-### 29. [~] DOM construction safety (`replaceChildren` vs `innerHTML`), CSP hardening & Web Worker simulation option — *Mostly done*
+### 29. [x] DOM construction safety (`replaceChildren` vs `innerHTML`), CSP hardening & Web Worker simulation option — *Completed*
 - **Code review findings in `ui.js` & `index.html`:**
   1. `ui.js` rebuilds `#info-body`, `#decide-body`, `#latency-body`, and
      `#event-log` via string concatenation and `innerHTML` inside `updateStats()`
@@ -541,21 +546,26 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
   console errors in 2D, `?renderer=webgpu`, `?sw=1` and `?devtools=1`.
   `style-src` still allows `'unsafe-inline'` because some panels set `style`
   attributes in markup.
-- **Dirty-checked updates:** the live panels (version chain, locks, optimizer,
-  write queue, replication) and the event log only touch the DOM when their
-  content changed.
-- **Not done:** the remaining static panel templates are still assembled with
-  `innerHTML` strings (they interpolate only model numbers and constants, now
-  guarded by the CSP), and the Web Worker simulation option was not attempted.
-  the Web Worker simulation option is still open.
-- **Update:** `lifecycle.html`, `engine.html` and the machine room now carry a
-  CSP too. Their inline `<style>` and `<script>` blocks moved to
+- **Dirty-checked updates & structured DOM builders:** the live panels (version
+  chain, locks, optimizer, write queue, replication) and the event log only
+  touch the DOM when their content changed; `#event-log`, `#district-jump`,
+  `#decide-body`, and `#latency-body` build structured DOM nodes via
+  `document.createElement` + `replaceChildren()`.
+- **State serialization & Web Worker simulation option (`?worker=1`):**
+  `Sim.serialize(s)` and `Sim.deserialize(json)` deterministically snapshot and
+  restore the entire simulation state (preserving `tracedQ`, `lockHolder`, and
+  `waiters` particle references). Adding `?worker=1` boots [`js/sim-worker.js`](../js/sim-worker.js),
+  stepping `Sim.tick` and running multi-second Operator Decision fast-forwards
+  (`answerChallenge`) off the main thread while keeping `sim` synchronized.
+- **All four pages carry a CSP:** `lifecycle.html`, `engine.html` and the
+  machine room moved their inline `<style>` and `<script>` blocks to
   `css/lifecycle.css`, `css/engine.css` and `js/lifecycle.js`, so `script-src`
   stays `'self'`; the machine room adds only `wasm-unsafe-eval` and blob
   workers for the engine. Checked in a browser: the real engine boots and a
   full Replicate runs under the policy. The one thing the CSP does block is the
   engine's own `new Function()` row-builder; the engine catches that and falls
   back, so `unsafe-eval` is deliberately not granted.
+
 ## Part 8 — Google Chrome UX, Core Web Vitals & Modern Web Platform Practices (`index.html`, `css/style.css`, `js/ui.js`)
 
 ### 30. [x] Native HTML `<dialog>` modals, Popover API, and keyboard focus management — *Completed*

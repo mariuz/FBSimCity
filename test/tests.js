@@ -1680,10 +1680,11 @@
       /MAX_PARTICLES\s*=\s*\d{4,}/.test(rsrc || ""));
     t.ok("the 3D frame loop writes into typed arrays and allocates no per-frame objects",
       /function put\(mesh,/.test(rsrc || "") && !/\.push\(|\.map\(|\.filter\(/.test((rsrc.split("function draw(")[1] || "").split("function init(")[0]));
-    t.ok("the 3D layer casts swept-hull soft shadows and pools additive light under particles",
+    t.ok("the 3D layer casts swept-hull ground and roof shadows, road pulses, and pools additive light under particles",
       /function addShadow\(/.test(rsrc || "") && /function hullOf8\(/.test(rsrc || "") &&
+      /function addRoofShadows\(/.test(rsrc || "") && /function addRoadPulses\(/.test(rsrc || "") &&
       /SHADOW_PAD\s*=\s*\[/.test(rsrc || "") && /THREE\.AdditiveBlending/.test(rsrc || "") &&
-      /api\.theme === "day"/.test(rsrc || "") && /glow\.material\.opacity = day/.test(rsrc || ""));
+      /api\.theme === "day"/.test(rsrc || "") && /glow\.material\.opacity = \(day/.test(rsrc || ""));
     t.ok("the 3D layer avoids lit materials (the isometric view matrix is not orthonormal)",
       !/MeshLambertMaterial|MeshStandardMaterial|MeshPhongMaterial|DirectionalLight/.test(rsrc || ""));
     t.ok("the 3D camera uses the 2D projection constants, not its own",
@@ -1712,6 +1713,73 @@
       /function setHtml\(/.test(usrc) && /_html === html/.test(usrc));
     t.ok("the event log is built from text nodes and only rewritten when it changes",
       /row\.textContent = s\.log\[li\]\.msg/.test(usrc) && /logKey !== els\.log\._key/.test(usrc));
+    t.ok("decisions, latency, and district-jump panels build DOM nodes with replaceChildren instead of innerHTML",
+      /function mkEl\(/.test(usrc) && /jumpBar\.replaceChildren/.test(usrc) &&
+      /body\.replaceChildren\.apply\(body, nodes\)/.test(usrc) &&
+      /body\.replaceChildren\(lead, bars/.test(usrc));
+
+    // Sim.serialize / Sim.deserialize round-trip determinism (Items 28 & 29):
+    var sOrig = Sim.create({ seed: 777 });
+    sOrig.queryRate = 14; sOrig.updateRatio = 0.85;
+    Sim.warm(sOrig, 12);
+    Sim.startTrace(sOrig, "update");
+    for (var sti = 0; sti < 30; sti++) Sim.tick(sOrig, 1 / 60);
+    var snapJson = Sim.serialize(sOrig);
+    var sClone = Sim.deserialize(snapJson);
+    t.ok("Sim.serialize/deserialize preserves traced query and particle identity",
+      typeof snapJson === "string" && snapJson.length > 500 &&
+      !!sClone.tracedQ && sClone.particles.indexOf(sClone.tracedQ) >= 0);
+    for (var stj = 0; stj < 600; stj++) {
+      Sim.tick(sOrig, 1 / 60);
+      Sim.tick(sClone, 1 / 60);
+    }
+    t.ok("a deserialized simulation continues identically to the original",
+      sOrig.rngState === sClone.rngState &&
+      sOrig.completed === sClone.completed &&
+      sOrig.totalVersions === sClone.totalVersions &&
+      sOrig.next === sClone.next,
+      "orig next=" + sOrig.next + " vs clone next=" + sClone.next);
+  }
+
+  function testSimWorker() {
+    if (typeof Worker !== "function") {
+      t.ok("Web Worker API skipped (unavailable)", true);
+      return Promise.resolve();
+    }
+    return new Promise(function (resolve) {
+      var base = Sim.create({ seed: 314 });
+      Sim.warm(base, 5);
+      var t0 = base.time;
+      var w = new Worker("../js/sim-worker.js");
+      var timer = setTimeout(function () {
+        try { w.terminate(); } catch (e) { }
+        t.ok("js/sim-worker.js responds to init, tick, and call messages", false, "timeout");
+        resolve();
+      }, 8000);
+      w.onerror = function (err) {
+        clearTimeout(timer);
+        try { w.terminate(); } catch (e) { }
+        t.ok("js/sim-worker.js responds to init, tick, and call messages", false, String(err && err.message));
+        resolve();
+      };
+      w.onmessage = function (ev) {
+        var msg = ev.data || {};
+        if (msg.type === "ready") {
+          w.postMessage({ type: "tick", dt: 0.05, seq: 1, knobs: { queryRate: 12, speed: 2, paused: false } });
+        } else if (msg.type === "state") {
+          t.ok("js/sim-worker.js advances model time and applies knob overrides off-thread",
+            msg.seq === 1 && msg.state.time > t0 && msg.state.queryRate === 12);
+          w.postMessage({ type: "call", id: 2, fn: "setParallelWorkers", args: [4] });
+        } else if (msg.type === "callResult") {
+          clearTimeout(timer);
+          t.ok("js/sim-worker.js executes Sim RPC calls and returns updated state",
+            msg.id === 2 && msg.state.parallelWorkers === 4);
+          w.terminate();
+          resolve();
+        }
+      };
+      w.postMessage({ type: "init", json: Sim.serialize(base) });
+    });
   }
 
   /* The other three pages carry a CSP too. Their inline <style> and <script>
@@ -1879,6 +1947,8 @@
       testInstallable(files[11], files[12], files[9], files[4]);
 
       return testShellFiles(files[12]).then(function () {
+        return testSimWorker();
+      }).then(function () {
         var passed = results.filter(function (r) { return r.pass; }).length;
         window.FBTestResults = {
           total: results.length, passed: passed,
