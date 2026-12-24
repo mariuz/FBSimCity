@@ -511,7 +511,7 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
   - Reuse pre-allocated drawable pools and in-place compaction in
     `moveParticles()` to eliminate 60 Hz GC pauses.
 
-### 29. DOM construction safety (`replaceChildren` vs `innerHTML`), CSP hardening & Web Worker simulation option
+### 29. [~] DOM construction safety (`replaceChildren` vs `innerHTML`), CSP hardening & Web Worker simulation option — *Mostly done*
 - **Code review findings in `ui.js` & `index.html`:**
   1. `ui.js` rebuilds `#info-body`, `#decide-body`, `#latency-body`, and
      `#event-log` via string concatenation and `innerHTML` inside `updateStats()`
@@ -528,6 +528,27 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
 
 ---
 
+- **Found and fixed a real bug:** the city accepts telemetry from the machine
+  room over `BroadcastChannel`, and the event log and optimizer panel put a
+  live SQL statement / catalog name into `innerHTML`. A message containing
+  `<img src=x onerror=…>` ran script in the city page. Reproduced before the
+  fix (`window.__xss` became 1, two `<img>` elements injected) and after
+  (0 and 0). The event log is now built from text nodes; every other value
+  from outside the model goes through `esc()`. Regression tests cover both.
+- **Content-Security-Policy** on `index.html`: `script-src 'self'` (no inline,
+  no eval), `connect-src 'self'`, `object-src 'none'`, `base-uri 'none'`,
+  `form-action 'none'`. Verified in a browser with zero violations and no
+  console errors in 2D, `?renderer=webgpu`, `?sw=1` and `?devtools=1`.
+  `style-src` still allows `'unsafe-inline'` because some panels set `style`
+  attributes in markup.
+- **Dirty-checked updates:** the live panels (version chain, locks, optimizer,
+  write queue, replication) and the event log only touch the DOM when their
+  content changed.
+- **Not done:** the remaining static panel templates are still assembled with
+  `innerHTML` strings (they interpolate only model numbers and constants, now
+  guarded by the CSP), and the Web Worker simulation option was not attempted.
+  `lifecycle.html` and the machine room have no CSP yet (inline `<style>` /
+  `<script>`, and the machine room needs `wasm-unsafe-eval` and blob workers).
 ## Part 8 — Google Chrome UX, Core Web Vitals & Modern Web Platform Practices (`index.html`, `css/style.css`, `js/ui.js`)
 
 ### 30. [x] Native HTML `<dialog>` modals, Popover API, and keyboard focus management — *Completed*

@@ -1453,6 +1453,31 @@
       (telemReadout.textContent || "").indexOf("OST−OIT") !== -1);
     document.getElementById("telemetry-close").click();
 
+    // Hostile telemetry (a SQL statement or catalog name from the machine room
+    // over BroadcastChannel) has to stay text in every panel it reaches.
+    window.__xss = 0;
+    var evil = "<img src=x onerror=\"window.__xss=1\"><b id=\"pwn\">boom</b>";
+    var xs = Sim.create({ seed: 3 });
+    Sim.ingestTelemetry(xs, { sql: "SELECT " + evil, planText: "Select Expression",
+      schema: { tables: [{ name: evil, columns: [], indexes: [] }] } });
+    UI.init(xs, function () { });
+    UI.showBuilding("cmp");
+    UI.updateStats(xs);
+    var xssHost = document.getElementById("info-body");
+    var xssLog = document.getElementById("event-log");
+    t.ok("hostile SQL and catalog names stay text in the optimizer panel and the event log",
+      !xssHost.querySelector("img") && !document.getElementById("pwn") &&
+      !xssLog.querySelector("img") && xssLog.querySelector("b") === null &&
+      /<img src=x/.test(xssHost.textContent) && window.__xss === 0,
+      "xss=" + window.__xss);
+    var evilLog = Sim.create({ seed: 4 });
+    Sim.ingestTelemetry(evilLog, { sql: evil, planText: "p" });
+    UI.updateStats(evilLog);
+    t.ok("the event log renders messages as text and not as markup",
+      !document.getElementById("event-log").querySelector("img") &&
+      /<img/.test(document.getElementById("event-log").textContent));
+    UI.init(s2, function () { });
+
     // Native <dialog> modals and glossary popovers (roadmap item 30):
     var helpDlg = document.getElementById("help-overlay");
     var anatDlg = document.getElementById("anatomy-overlay");
@@ -1670,6 +1695,25 @@
   // creeping back into the frame loop, and long work creeping back into a
   // click handler.
 
+  function testHardening(indexSrc, usrc) {
+    indexSrc = indexSrc || ""; usrc = usrc || "";
+    var m = indexSrc.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/);
+    t.ok("index.html carries a Content-Security-Policy", !!m);
+    var csp = m ? m[1] : "";
+    t.ok("the CSP allows scripts only from the page's own origin (no inline, no eval)",
+      /script-src 'self'(;|$)/.test(csp) && !/script-src[^;]*unsafe/.test(csp));
+    t.ok("the CSP blocks plugins, base-tag and form hijacking, and limits connections to same-origin",
+      /object-src 'none'/.test(csp) && /base-uri 'none'/.test(csp) &&
+      /form-action 'none'/.test(csp) && /connect-src 'self'/.test(csp));
+    t.ok("index.html has no inline script or event-handler attributes the CSP would block",
+      !/<script(?![^>]*\ssrc=)[^>]*>/.test(indexSrc) && !/\son(click|load|error|input|change)=/.test(indexSrc));
+    t.ok("external text is escaped before it reaches innerHTML, and live panels are dirty-checked",
+      /function esc\(/.test(usrc) && /esc\(s\.lastTelemetry\.sql/.test(usrc) &&
+      /function setHtml\(/.test(usrc) && /_html === html/.test(usrc));
+    t.ok("the event log is built from text nodes and only rewritten when it changes",
+      /row\.textContent = s\.log\[li\]\.msg/.test(usrc) && /logKey !== els\.log\._key/.test(usrc));
+  }
+
   function testPlatformPractices(msrc, usrc) {
     msrc = msrc || ""; usrc = usrc || "";
     var frameBody = (msrc.split("function frame(")[1] || "").split("// close-range orientation")[0];
@@ -1809,6 +1853,7 @@
       testMachineRoom(files[5], files[6], files[7]);
       testRenderBackend(files[8], files[9], files[4]);
       testPlatformPractices(files[9], files[10]);
+      testHardening(files[4], files[10]);
       testInstallable(files[11], files[12], files[9], files[4]);
 
       return testShellFiles(files[12]).then(function () {

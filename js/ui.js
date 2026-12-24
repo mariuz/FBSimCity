@@ -1253,6 +1253,23 @@ var UI = (function () {
     });
   }
 
+  /* Text from outside the model (a live SQL statement, a plan, catalog names
+   * from the machine room over BroadcastChannel) must never reach innerHTML
+   * as markup. Everything interpolated from such a source goes through esc(). */
+  function esc(v) {
+    return String(v === undefined || v === null ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/\x27/g, "&#39;");
+  }
+
+  /* Live panels re-render several times a second; only touch the DOM (and so
+   * reset text selection, scroll and hover) when the markup actually changed. */
+  function setHtml(el, html) {
+    if (el._html === html) return;
+    el._html = html;
+    el.innerHTML = html;
+  }
+
   // live version-chain inspector: either a clicked tower (T0..T11) or the
   // busiest table's chain, with each version's writing transaction and
   // visibility against OST / OIT
@@ -1311,7 +1328,7 @@ var UI = (function () {
       html += "<p class='fine'>One version — nothing for GC to do. Raise the " +
         "write mix or pin the OIT and watch the chain grow.</p>";
     }
-    el.innerHTML = html;
+    setHtml(el, html);
   }
 
   function renderLocks(s) {
@@ -1342,7 +1359,7 @@ var UI = (function () {
       html += "<p class='fine'>No active write locks held right now. Raise " +
         "the write mix or pick Lock contention to watch writers queue.</p>";
     }
-    el.innerHTML = html;
+    setHtml(el, html);
   }
 
   function renderOptimizer(s) {
@@ -1370,25 +1387,25 @@ var UI = (function () {
     }
     if (s.lastTelemetry && (s.lastTelemetry.sql || s.lastTelemetry.planText)) {
       html += "<p class='fine'>Last <code>db.explain()</code> telemetry: <code>" +
-        s.lastTelemetry.sql.slice(0, 44) + "</code></p>";
+        esc(s.lastTelemetry.sql.slice(0, 44)) + "</code></p>";
     }
     if (s.lastTelemetry && s.lastTelemetry.schema && Array.isArray(s.lastTelemetry.schema.tables)) {
-      var tblNames = s.lastTelemetry.schema.tables.map(function (tb) { return tb.name; }).join(", ");
+      var tblNames = esc(s.lastTelemetry.schema.tables.map(function (tb) { return tb.name; }).join(", "));
       html += "<p class='fine'>Last <code>db.introspect()</code> catalog: <b>" +
         s.lastTelemetry.schema.tables.length + "</b> table(s) (" + (tblNames || "none") + ")</p>";
     }
-    el.innerHTML = html;
+    setHtml(el, html);
   }
 
   function renderWriteQueue(s) {
     var el = $("wq-live");
     if (!el || !s) return;
     var qLen = s.writeQueue ? s.writeQueue.length : 0;
-    el.innerHTML = "<div class='chainbox'><div class='chainhead'>" +
+    setHtml(el, "<div class='chainbox'><div class='chainhead'>" +
       "FB_WRITE_QUEUE$ (createWriteQueue) — " + (s.writeQueueMode ? "ACTIVE" : "IDLE") +
       "</div><p class='fine'>Staged pending mutations: <b>" + qLen + "</b> · " +
       "Flushed batches: <b>" + (s.writeQueueFlushed || 0) + "</b> · " +
-      "Pre-image rollbacks: <b>" + (s.preimageRollbacks || 0) + "</b></p></div>";
+      "Pre-image rollbacks: <b>" + (s.preimageRollbacks || 0) + "</b></p></div>");
   }
 
   function renderReplication(s) {
@@ -1398,7 +1415,7 @@ var UI = (function () {
     var snap = Sim.replMetricsSnapshot ? Sim.replMetricsSnapshot(s) : null;
     var slots = "replica @ " + r.applied;
     r.slots.forEach(function (sl) { slots += ", " + sl.name + " @ " + sl.lsn; });
-    el.innerHTML = "<div class='chainbox'><div class='chainhead'>" +
+    setHtml(el, "<div class='chainbox'><div class='chainhead'>" +
       "Journal (FB_REPL_JOURNAL$) — primary is node " + r.primaryNode + "</div>" +
       "<p class='fine'>Head LSN <b>" + r.generated + "</b> · replica watermark <b>" +
       r.applied + "</b> · lag <b>" + Sim.replLag(s) + "</b> · retained <b>" +
@@ -1417,7 +1434,7 @@ var UI = (function () {
       (r.liveEvents ? " · live machine-room events <b>" + r.liveEvents + "</b>" : "") + "</p>" +
       "<p class='fine'>Slots, pruning, compaction, DDL compatibility guard, promotion, rewind, " +
       "telemetry and the DLQ come from firebird-wasm's library-level replication (0.20.3+); " +
-      "segment shipping and disable_on_error are Firebird's own engine replication.</p></div>";
+      "segment shipping and disable_on_error are Firebird's own engine replication.</p></div>");
   }
 
   function showAbout() {
@@ -1735,11 +1752,21 @@ var UI = (function () {
     spark("sp-vers", hist.vers.slice(-60), "#ff8787");
     renderTelemetryDrawer();
 
-    var html = "";
-    for (var i = s.log.length - 1; i >= 0; i--) {
-      html += "<div>" + s.log[i].msg + "</div>";
+    // Messages can carry text that came from outside (a live SQL statement or
+    // plan from the machine room), so they are set as text, never as markup,
+    // and the log is only touched when its content actually changed.
+    var logKey = "";
+    for (var i = s.log.length - 1; i >= 0; i--) logKey += s.log[i].msg + "\n";
+    if (logKey !== els.log._key) {
+      els.log._key = logKey;
+      var nodes = [];
+      for (var li = s.log.length - 1; li >= 0; li--) {
+        var row = document.createElement("div");
+        row.textContent = s.log[li].msg;
+        nodes.push(row);
+      }
+      els.log.replaceChildren.apply(els.log, nodes);
     }
-    els.log.innerHTML = html;
 
     if (infoSelectedId === "mvcc" && !els.info.classList.contains("hidden")) {
       renderChain(s);
