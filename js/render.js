@@ -269,6 +269,14 @@ var Render = (function () {
       }
     }
     // careful-write precedence arcs (CCH_precedence): parent->child page order
+    drawCacheArcs(ctx, cam, s);
+  }
+
+  function drawCacheArcs(ctx, cam, s) {
+    var b = FB.byId.cache;
+    var cols = 16;
+    var rows = Math.ceil(s.cache.length / cols);
+    var cw = (b.w - 1) / cols, chh = Math.min(0.62, (b.d - 1) / rows);
     if (s.precedenceArcs && s.precedenceArcs.length) {
       ctx.save();
       ctx.lineWidth = Math.max(1.2, 1.8 * cam.zoom);
@@ -1141,6 +1149,30 @@ var Render = (function () {
           filled ? "#fcc419" : "#3b5bdb", s.writeQueueFlash > 0 && filled ? 0.6 : 0);
       }
     }
+
+    // 5. Out-of-band statement cancellation (fb_cancel_raise / MON$STATEMENTS):
+    // interrupt signal arcing from Y-Valve Gate to Execution Hall
+    if (s.cancelFlash > 0) {
+      var yvB = FB.byId.yvalve, exB = FB.byId.exec;
+      if (yvB && exB) {
+        var pYvC = proj(cam, yvB.x + yvB.w / 2, yvB.y + yvB.d / 2, yvB.h + 0.2);
+        var pExC = proj(cam, exB.x + exB.w / 2, exB.y + exB.d / 2, exB.h + 0.2);
+        var pMidC = proj(cam, (yvB.x + exB.x) / 2, (yvB.y + exB.y) / 2, Math.max(yvB.h, exB.h) + 1.4);
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,107,107," + Math.min(1, s.cancelFlash) + ")";
+        ctx.lineWidth = Math.max(1.8, 2.6 * cam.zoom);
+        ctx.setLineDash([4 * cam.zoom, 3 * cam.zoom]);
+        ctx.beginPath();
+        ctx.moveTo(pYvC[0], pYvC[1]);
+        ctx.quadraticCurveTo(pMidC[0], pMidC[1], pExC[0], pExC[1]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(pExC[0], pExC[1], (8 + (1 - s.cancelFlash) * 12) * cam.zoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 
   /* ---- pluggable backend ----------------------------------------------
@@ -1187,6 +1219,7 @@ var Render = (function () {
       oc.setTransform(1, 0, 0, 1, 0, 0);
       oc.clearRect(0, 0, oc.canvas.width, oc.canvas.height);
       oc.restore();
+      drawCacheArcs(oc, cam, s);
       drawSubsystems(oc, cam, s, time);
       drawLabels(oc, cam, s, hoverId, selectedId, time);
       return;

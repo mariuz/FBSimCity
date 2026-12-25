@@ -648,3 +648,89 @@ Every accuracy item in Part 1 corresponds to a simplification currently recorded
   Verified in a browser: shell precached, and an offline reload serves the city.
 - **Not measured:** Lighthouse scores. Lighthouse was not run, so the roadmap's
   "100%" target is unverified.
+
+---
+
+## Part 9 — Automated CI Gate, `firebird-wasm` `1.1.0` & First-Class 3D (`test/ci-runner.mjs`, `machine/`, `js/render-webgpu.js`)
+
+### 34. [x] GitHub Actions Playwright CI gate & `v0.15.0` release automation (`.github/workflows/ci.yml`, `test/ci-runner.mjs`) — *Completed*
+- **Why:** `FBSimCity` has 480+ unit/surface assertions in `test/tests.js` and
+  multi-mode browser invariants (2D, `?renderer=webgpu`, `?worker=1`, offline
+  service worker, and strict Content-Security-Policy across all four HTML
+  pages), but no repository-owned CI runner or GitHub Actions workflow to gate
+  pushes and pull requests.
+- **Improvement:**
+  - Add a zero-config Node + Playwright runner (`test/ci-runner.mjs`) that
+    serves the static tree and executes the full `/test/index.html` assertion
+    suite plus headless E2E checks for 3D rendering, Web Worker simulation,
+    offline Service Worker reload, and CSP compliance.
+  - Add `.github/workflows/ci.yml` running `node test/ci-runner.mjs` on every
+    push to `main` and every pull request.
+- **Completed:** [`test/ci-runner.mjs`](../test/ci-runner.mjs) runs all 493
+  `/test/index.html` unit/surface assertions, verifies the 3D WebGPU/WebGL2
+  backend (boxes, shadows, roof shadows, 3D cache & storage slabs, and the live
+  `#btn-3d` toggle), and verifies `?worker=1`, offline Service Worker reload
+  (`?sw=1`), and zero CSP violations. Wired into
+  [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on `push` (`main`)
+  and `pull_request`.
+
+### 35. [x] `firebird-wasm` `1.1.0` statement cancellation (`fb_cancel_raise` / `MON$STATEMENTS`) & ODS template cloning (`DB_GUID`) — *Completed*
+- **What `firebird-wasm` `1.0.3`–`1.1.0` adds:**
+  - **UTC replication journal timestamps (`1.0.3`):** PSQL capture triggers use
+    `TIMESTAMP '1970-01-01 00:00:00 UTC'` on Firebird 4+.
+  - **Fast ODS `.fdb` template cloning & `DB_GUID` refresh (`M41`):**
+    `createDatabase()` clones a cached pristine catalog image and stamps a
+    fresh RFC 4122 v4 `Ods::header_page` `DB_GUID` (`RDB$GET_CONTEXT('SYSTEM', 'DB_GUID')`).
+  - **Out-of-band statement cancellation & zero-loss Worker respawn (`M42`):**
+    `db.cancelOperation()` and `AbortSignal` / `timeoutMs` interrupt runaway
+    queries via `IAttachment::cancelOperation(fb_cancel_raise)` (or
+    `SharedCancelChannel` + preemptive Worker respawn from the last checkpoint
+    with zero committed data loss).
+- **Improvement:**
+  - **Machine Room (`machine/`):** Switch `FirebirdBrowser` to a worker factory
+    so preemptive Worker respawn works automatically; add a **Cancel** button
+    (`#cancel`) that aborts an in-flight query (or runs a live runaway
+    recursive-CTE cancellation demo proving committed rows survive intact); and
+    surface primary vs. replica `DB_GUID` isolation in **Replicate**.
+  - **City model (`js/sim.js`, `js/render.js`, `js/ui.js`):** Model
+    `Sim.cancelStatement(s)` (`DELETE FROM MON$STATEMENTS` /
+    `fb_cancel_raise`), sending an interrupt signal to abort the oldest
+    in-flight `SELECT` scan/sort (`s.cancelledStatements`, `s.cancelFlash`)
+    without killing the attachment or rolling back unrelated writers, operable
+    from `Y-Valve Gate` and `Execution Hall`.
+- **Completed:** Verified end-to-end against `Firebird 6.0.0 · firebird-wasm 1.1.0`:
+  - **Cancel (`#cancel`):** switches `FirebirdBrowser` to a worker factory
+    (`engineWorkerOption`) on `>= 1.1.0` so preemptive Worker respawn works
+    automatically; interrupts a 1,000,000,000-row recursive cross-join in ~96 ms
+    via `AbortSignal` / `cancelOperation()` while proving previously committed
+    rows in `CANCEL_DEMO` survive intact, and broadcasts `{ cancel }` telemetry
+    to `Sim.cancelStatement(s)`.
+  - **`DB_GUID` isolation:** `runReplicate()` queries
+    `RDB$GET_CONTEXT('SYSTEM', 'DB_GUID')` on both primary and replica and
+    verifies distinct RFC 4122 `Ods::header_page` GUIDs.
+
+### 36. [x] First-class 2D / 3D & Worker UI toggles + 3D-instanced `Page Cache Plaza` & `Database File` — *Completed*
+- **Today in `ui.js` & `render-webgpu.js`:**
+  - Switching to the 3D backend (`?renderer=webgpu`) or Web Worker simulation
+    (`?worker=1`) requires editing the URL by hand, and `buildShareUrl()` does
+    not include `renderer=webgpu` or `worker=1`.
+  - In `?renderer=webgpu` mode, `Page Cache Plaza` buffer slots and `Database
+    File` page stripes are still flat 2D polygons on `#city` (noted as the
+    deferred follow-up in Item 26).
+- **Improvement:**
+  - Add a **3D** toggle button (`#btn-3d`) in `#topbar` (and a **Web Worker
+    sim** toggle in the Control Room) allowing live runtime switching between
+    `Canvas2D` and `Three.js WebGPU/WebGL2`, plus `renderer=webgpu` and
+    `worker=1` serialization in `UI.buildShareUrl()`.
+  - Render all `Page Cache Plaza` buffer slots (`s.cache[0..127]`, rising and
+    glowing on hits, misses, and dirty marks) and `Database File` page stripes
+    (including disk-access and BLOB-zone pulses at `z = -1.2`) as GPU-instanced
+    3D slabs in `js/render-webgpu.js`.
+- **Completed:** `#btn-3d` in `#topbar` toggles live between `Canvas2D` and
+  `WebGPURenderer` (lazy-loading `js/vendor/three.webgpu.min.js` on first click),
+  `#ctl-worker` in `#controls` toggles `js/sim-worker.js` at runtime, and
+  `UI.buildShareUrl()` serializes `renderer=webgpu` and `worker=1` when active.
+  `addCacheAndStorage()` in `js/render-webgpu.js` renders all `Page Cache Plaza`
+  buffer cells (`cacheSlabs`) and `Database File` page stripes (`storageSlabs`,
+  including disk-access and BLOB-zone pulses) into the shared `InstancedMesh`
+  with zero extra draw calls.

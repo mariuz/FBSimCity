@@ -4,7 +4,7 @@
 
 🔗 **Live: [mariuz.github.io/FBSimCity](https://mariuz.github.io/FBSimCity/)**
 
-![FBSimCity v0.14.0 in the stuck-OIT scenario: a forgotten transaction pins the OIT at 1000 while the next transaction is 1349, so 142 stale record versions pile up and the version towers grow tall, banded amber and crimson, with the control room open on the left](docs/screenshot.png)
+![FBSimCity v0.15.0 in the stuck-OIT scenario: a forgotten transaction pins the OIT at 1000 while stale record versions pile up across the amber and crimson version towers, with the control room, Web Worker simulation toggle, and 3D renderer button visible](docs/screenshot.png)
 
 FBSimCity is an interactive isometric city where every building is a real
 Firebird subsystem and every glowing particle is a query making its commute:

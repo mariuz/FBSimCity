@@ -118,6 +118,8 @@ var Sim = (function () {
       writeQueueFlash: 0,    // visual activity flash on Client Harbor queue rack
       telemetryEvents: 0,    // live telemetry packets from firebird-wasm
       lastTelemetry: null,   // {sql, planText, info} from Machine Room / explain()
+      cancelledStatements: 0,// statements aborted via fb_cancel_raise / MON$STATEMENTS
+      cancelFlash: 0,        // visual interrupt pulse from Y-Valve to Execution Hall
 
       // where completed queries actually spent their time, sampled over the
       // last LAT_SAMPLE trips rather than asserted
@@ -2348,6 +2350,9 @@ var Sim = (function () {
     if (tel.sweep) {
       startSweep(s, true);
     }
+    if (tel.cancel && tel.cancel.statementCancelled) {
+      cancelStatement(s);
+    }
     if (tel.replication && typeof tel.replication === "object") {
       ingestReplication(s, tel.replication);
     }
@@ -2697,6 +2702,7 @@ var Sim = (function () {
     if (s.sortSpillFlash > 0) s.sortSpillFlash -= dt * 1.6;
     if (s.sortRuns > 0) s.sortRuns = Math.max(0, s.sortRuns - dt * 2.4);
     if (s.deadlockFlash > 0) s.deadlockFlash -= dt * 1.6;
+    if (s.cancelFlash > 0) s.cancelFlash -= dt * 2.0;
 
     // 1-second stats window
     s.statTimer += dt;
@@ -2773,11 +2779,56 @@ var Sim = (function () {
     return st;
   }
 
+  /* Cancel an in-flight statement via IAttachment::cancelOperation(fb_cancel_raise)
+   * or DELETE FROM MON$STATEMENTS (firebird-wasm 1.1.0 M42): interrupts a running
+   * query without killing the attachment or rolling back unrelated transactions. */
+  function cancelStatement(s) {
+    var target = null;
+    for (var i = 0; i < s.particles.length; i++) {
+      var p = s.particles[i];
+      if (!p.dead && !p.traced && !p.isBatch &&
+          p.phase !== "rollback" && p.phase !== "result" && p.kind === "select") {
+        target = p;
+        break;
+      }
+    }
+    if (!target) {
+      target = spawnExplainedQuery(
+        s,
+        "SELECT COUNT(*) FROM AUDIT.T9 A, AUDIT.T9 B",
+        "Select Expression\n  -> Sort\n    -> Table \"AUDIT\".\"T9\" Full Scan"
+      );
+    }
+    releaseLocks(s, target);
+    if (target.txn !== null) {
+      var ai = s.active.indexOf(target.txn);
+      if (ai >= 0) s.active.splice(ai, 1);
+      s.rolledBack.push(target.txn);
+      target.txn = null;
+      refreshMarkers(s);
+    }
+    target.phase = "rollback";
+    target.waiting = false;
+    target.dwell = 0.04;
+    target.path = target.path.slice(0, target.idx + 1).concat([
+      wp("yvalve", 0.05),
+      wp("harbor", 0, "done")
+    ]);
+    s.cancelledStatements++;
+    s.cancelFlash = 1;
+    var qName = (s.tables[target.table] && s.tables[target.table].qualifiedName) ||
+                ("T" + target.table);
+    say(s, "cancelOperation(fb_cancel_raise): cancelled statement on " + qName +
+      " via MON$STATEMENTS; attachment and committed rows intact.");
+    return true;
+  }
+
   return {
     create: create,
     rnd: rnd,
     serialize: serialize,
     deserialize: deserialize,
+    cancelStatement: cancelStatement,
     tick: tick,
     warm: warm,
     setCacheSize: setCacheSize,

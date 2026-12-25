@@ -220,6 +220,14 @@ var UI = (function () {
     $("ctl-longtxn").addEventListener("change", function () {
       Sim.setLongTxn(sim, this.checked);
     });
+    if ($("ctl-worker")) {
+      $("ctl-worker").checked = !!(window.FBRuntime && window.FBRuntime.isWorkerEnabled());
+      $("ctl-worker").addEventListener("change", function () {
+        if (window.FBRuntime && typeof window.FBRuntime.setWorkerEnabled === "function") {
+          window.FBRuntime.setWorkerEnabled(this.checked);
+        }
+      });
+    }
     $("ctl-sweepon").addEventListener("change", function () {
       sim.sweepEnabled = this.checked;
     });
@@ -329,6 +337,17 @@ var UI = (function () {
 
     // theme & shareable link
     $("btn-theme").addEventListener("click", toggleTheme);
+    if ($("btn-3d")) {
+      $("btn-3d").addEventListener("click", function () {
+        if (window.FBRuntime && typeof window.FBRuntime.set3dEnabled === "function") {
+          window.FBRuntime.set3dEnabled(!window.FBRuntime.is3dEnabled());
+        } else {
+          var on = $("btn-3d").getAttribute("aria-pressed") !== "true";
+          $("btn-3d").setAttribute("aria-pressed", on ? "true" : "false");
+          $("btn-3d").textContent = on ? "3D: On" : "3D: Off";
+        }
+      });
+    }
     if ($("btn-share")) {
       $("btn-share").addEventListener("click", shareCurrentState);
     }
@@ -586,6 +605,13 @@ var UI = (function () {
     }
     if (st && st.backup && st.backup.locked) parts.push("lock=1");
     if (st && st.seedPinned) parts.push("seed=" + st.seed);
+    if (typeof Render === "object" && Render.getBackend && Render.getBackend() === "webgpu") {
+      parts.push("renderer=webgpu");
+    }
+    if ((typeof Sim.isWorkerActive === "function" && Sim.isWorkerActive()) ||
+        ($("ctl-worker") && $("ctl-worker").checked)) {
+      parts.push("worker=1");
+    }
     if (st) {
       var defRate = (sc && SCENARIOS[sc]) ? SCENARIOS[sc].set.rate : 6;
       var defWrites = (sc && SCENARIOS[sc]) ? SCENARIOS[sc].set.writes : 35;
@@ -1185,11 +1211,17 @@ var UI = (function () {
       { id: "act-cursor-exec", label: "Stream cursor batches (queryStream)",
         fn: function (s) { Sim.spawnCursorStream(s, 3); } },
       { id: "act-blob-exec", label: "Read segmented BLOB (openBlobStream)",
-        fn: function (s) { Sim.spawnBlobStream(s, false, 4); } }
+        fn: function (s) { Sim.spawnBlobStream(s, false, 4); } },
+      { id: "act-cancel-exec", label: function (s) {
+          return "Cancel statement (fb_cancel_raise · " + (s.cancelledStatements || 0) + ")";
+        }, fn: function (s) { Sim.cancelStatement(s); } }
     ],
     yvalve: [
       { id: "act-cursor-yvalve", label: "Stream cursor batches (queryStream)",
-        fn: function (s) { Sim.spawnCursorStream(s, 3); } }
+        fn: function (s) { Sim.spawnCursorStream(s, 3); } },
+      { id: "act-cancel-yvalve", label: function (s) {
+          return "Cancel statement (fb_cancel_raise · " + (s.cancelledStatements || 0) + ")";
+        }, fn: function (s) { Sim.cancelStatement(s); } }
     ],
     cache: [
       { id: "act-fw-cache", label: function (s) {

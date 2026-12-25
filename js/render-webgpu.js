@@ -59,6 +59,7 @@ var Render3D = (function () {
   var MAX_SHADOWS = 128, MAX_GLOWS = 8000;
   var shadowMeshes = [], shadowCount = [0, 0, 0], shadowTotal = 0, roofShadowTotal = 0;
   var glow = null, glowN = 0, glowTex = null, roadPulseCount = 0;
+  var cacheSlabCount = 0, storageSlabCount = 0;
   var hpx = new Float32Array(8), hpy = new Float32Array(8);
   var hord = new Int32Array(8), hull = new Int32Array(16);
   var casterX = new Float32Array(MAX_SHADOWS), casterY = new Float32Array(MAX_SHADOWS);
@@ -260,6 +261,78 @@ var Render3D = (function () {
     }
   }
 
+  /* 3D-instanced Page Cache Plaza buffer cells (s.cache) and Database File
+   * page stripes (FB.byId.pio), completing the GPU-instancing coverage from
+   * Item 26 & Item 36 with zero extra draw calls. */
+  function addCacheAndStorage(s, api) {
+    if (!s || typeof FB !== "object" || !FB.byId) return;
+    var day = api.theme === "day";
+    var bc = FB.byId.cache;
+    if (bc && Array.isArray(s.cache) && s.cache.length) {
+      var cols = 16;
+      var rows = Math.ceil(s.cache.length / cols);
+      var cw = (bc.w - 1) / cols, chh = Math.min(0.62, (bc.d - 1) / rows);
+      var emptyHex = day ? "#9aa5cc" : "#2f3a60";
+      for (var i = 0; i < s.cache.length; i++) {
+        var slot = s.cache[i];
+        var cx = bc.x + 0.8 + (i % cols) * cw;
+        var cy = bc.y + 0.8 + Math.floor(i / cols) * chh;
+        var hex = emptyHex, h = 0.05, gl = 0;
+        if (slot.page >= 0) {
+          var isHot = s.time > 0 && (s.time - slot.lastUse) < 2.5;
+          hex = isHot ? "#74c0fc" : "#4c6ef5";
+          h = isHot ? 0.18 : 0.12;
+        }
+        if (slot.dirty) {
+          hex = "#fcc419";
+          h = 0.26;
+          gl = 0.35;
+        }
+        if (slot.flash > 0) {
+          var fl = Math.max(0, Math.min(1, slot.flash));
+          if (slot.state === 2) hex = "#e03131";
+          else if (slot.state === 3) hex = "#fcc419";
+          else hex = "#51cf66";
+          h += fl * 0.24;
+          gl = fl;
+          if (glowN < MAX_GLOWS) {
+            put(glow, glowN++, cx, cy, 0.06, 0.85, 0.85, 1, linear(hex), 0.45 * fl);
+          }
+        }
+        addBox(cx - 0.21, cy - 0.21, 0, 0.42, 0.42, h, hex, gl);
+        cacheSlabCount++;
+      }
+    }
+
+    var bp = FB.byId.pio;
+    if (bp) {
+      var depth = 1.2, stripes = 20;
+      var baseHex = day ? "#9b91d4" : "#3a2d6e";
+      var activeStripe = s.diskFlash > 0 ? Math.min(stripes - 1, Math.max(0, Math.round((s.diskPos || 0) * (stripes - 1)))) : -1;
+      for (var si = 0; si < stripes; si++) {
+        var fx = bp.x + 0.6 + (bp.w - 1.2) * (si / stripes);
+        var sh = 0.09, shex = baseHex, sgl = 0;
+        if (si >= 15 && s.blobFlash > 0) {
+          var bf = Math.max(0, Math.min(1, s.blobFlash));
+          shex = "#c084fc";
+          sh = 0.12 + bf * 0.32;
+          sgl = bf * 0.7;
+        }
+        if (si === activeStripe && s.diskFlash > 0) {
+          var df = Math.max(0, Math.min(1, s.diskFlash));
+          shex = "#ffd43b";
+          sh = 0.12 + df * 0.42;
+          sgl = df;
+          if (glowN < MAX_GLOWS) {
+            put(glow, glowN++, fx + 0.13, bp.y + bp.d / 2, -depth + 0.14, 1.3, 1.3, 1, linear("#ffd43b"), 0.55 * df);
+          }
+        }
+        addBox(fx, bp.y + 0.5, -depth, 0.26, bp.d - 1.0, sh, shex, sgl);
+        storageSlabCount++;
+      }
+    }
+  }
+
   /* Animated data-bus lane pulses along FB.roads and StatementCacheSize
    * expressway pulses between Y-Valve and Execution Hall (suppressed under
    * prefers-reduced-motion / api.calm). */
@@ -387,6 +460,7 @@ var Render3D = (function () {
     if (!ready) return;
     boxN = 0; dropped = 0; glowN = 0; shadowTotal = 0; roofShadowTotal = 0;
     casterN = 0; roadPulseCount = 0;
+    cacheSlabCount = 0; storageSlabCount = 0;
     shapeN.circle = shapeN.diamond = shapeN.xburst = 0;
     shadowCount[0] = shadowCount[1] = shadowCount[2] = 0;
     var day = api.theme === "day";
@@ -404,6 +478,7 @@ var Render3D = (function () {
         addParticle(d.q, api.PHASE_COLORS, api.particleShape(d.q));
       }
     }
+    addCacheAndStorage(s, api);
     addRoofShadows();
     addRoadPulses(s, api);
     flush(boxes, boxN);
@@ -495,7 +570,8 @@ var Render3D = (function () {
       var info = renderer && renderer.info && renderer.info.render;
       return {
         shadows: shadowTotal, roofShadows: roofShadowTotal,
-        roadPulses: roadPulseCount, glows: glowN,
+        roadPulses: roadPulseCount, cacheSlabs: cacheSlabCount,
+        storageSlabs: storageSlabCount, glows: glowN,
         boxes: boxN, circles: shapeN.circle, diamonds: shapeN.diamond,
         crosses: shapeN.xburst, dropped: dropped, kind: kind,
         drawCalls: info ? (info.drawCalls !== undefined ? info.drawCalls : info.calls) : null

@@ -66,6 +66,7 @@
   // Optional Web Worker simulation mode (?worker=1, roadmap item 29):
   // Steps Sim.tick and runs long decision fast-forwards off the main thread.
   var simWorker = null, workerReady = false, workerBusy = false;
+  var workerMutatorsWrapped = false;
   var workerCallSeq = 0, workerCallbacks = {};
   var WORKER_KNOB_KEYS = [
     "queryRate", "updateRatio", "sweepEnabled", "sweepInterval",
@@ -75,6 +76,7 @@
     "setCacheSize", "setServerMode", "setStmtCacheRatio",
     "spawnExplainedQuery", "spawnCursorStream", "spawnBlobStream",
     "setWriteQueueMode", "enqueueWrite", "flushWriteQueue", "ingestTelemetry",
+    "cancelStatement",
     "setParallelWorkers", "setActiveSchema", "recomputeStatistics",
     "degradeStatistics", "setIsolationMode", "setLockMode", "setForcedWrites",
     "setGcPolicy", "setLongTxn", "startSweep", "burst",
@@ -105,8 +107,46 @@
     }
   }
 
+  function syncWorkerToggleUi() {
+    var el = document.getElementById("ctl-worker");
+    if (el) el.checked = !!(workerReady && simWorker);
+  }
+
+  function wrapWorkerMutatorsOnce() {
+    if (workerMutatorsWrapped) return;
+    workerMutatorsWrapped = true;
+    WORKER_MUTATORS.forEach(function (fnName) {
+      var orig = Sim[fnName];
+      if (typeof orig !== "function") return;
+      Sim[fnName] = function (target) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        var res = orig.apply(Sim, arguments);
+        if (workerReady && simWorker && target === sim) {
+          var id = ++workerCallSeq;
+          simWorker.postMessage({
+            type: "call", id: id, fn: fnName, args: args, knobs: readWorkerKnobs()
+          });
+        }
+        return res;
+      };
+    });
+    Sim.isWorkerActive = function () { return !!(workerReady && simWorker); };
+    Sim.callWorker = function (fnName, args, done) {
+      if (!workerReady || !simWorker) {
+        var r = Sim[fnName].apply(Sim, [sim].concat(args || []));
+        if (done) done(r);
+        return;
+      }
+      var id = ++workerCallSeq;
+      if (done) workerCallbacks[id] = done;
+      simWorker.postMessage({
+        type: "call", id: id, fn: fnName, args: args || [], knobs: readWorkerKnobs()
+      });
+    };
+  }
+
   function enableSimWorker() {
-    if (!wantWorker || typeof Worker !== "function") return;
+    if (!wantWorker || typeof Worker !== "function" || simWorker) return;
     try {
       var w = new Worker("js/sim-worker.js");
       w.onmessage = function (ev) {
@@ -116,6 +156,7 @@
           workerReady = true;
           workerBusy = false;
           document.body.dataset.simWorker = "active";
+          syncWorkerToggleUi();
         } else if (msg.type === "state") {
           workerBusy = false;
           if (msg.seq === workerCallSeq) mergeWorkerState(msg.state, false);
@@ -134,40 +175,33 @@
         workerBusy = false;
         simWorker = null;
         delete document.body.dataset.simWorker;
+        syncWorkerToggleUi();
       };
       simWorker = w;
-      WORKER_MUTATORS.forEach(function (fnName) {
-        var orig = Sim[fnName];
-        if (typeof orig !== "function") return;
-        Sim[fnName] = function (target) {
-          var args = Array.prototype.slice.call(arguments, 1);
-          var res = orig.apply(Sim, arguments);
-          if (workerReady && simWorker && target === sim) {
-            var id = ++workerCallSeq;
-            simWorker.postMessage({
-              type: "call", id: id, fn: fnName, args: args, knobs: readWorkerKnobs()
-            });
-          }
-          return res;
-        };
-      });
-      Sim.isWorkerActive = function () { return !!(workerReady && simWorker); };
-      Sim.callWorker = function (fnName, args, done) {
-        if (!workerReady || !simWorker) {
-          var r = Sim[fnName].apply(Sim, [sim].concat(args || []));
-          if (done) done(r);
-          return;
-        }
-        var id = ++workerCallSeq;
-        if (done) workerCallbacks[id] = done;
-        simWorker.postMessage({
-          type: "call", id: id, fn: fnName, args: args || [], knobs: readWorkerKnobs()
-        });
-      };
+      wrapWorkerMutatorsOnce();
       w.postMessage({ type: "init", json: Sim.serialize(sim) });
     } catch (e) {
       simWorker = null;
       workerReady = false;
+      syncWorkerToggleUi();
+    }
+  }
+
+  function setWorkerEnabled(on) {
+    if (on) {
+      wantWorker = true;
+      enableSimWorker();
+    } else {
+      wantWorker = false;
+      if (simWorker) {
+        try { simWorker.terminate(); } catch (e) { }
+      }
+      simWorker = null;
+      workerReady = false;
+      workerBusy = false;
+      workerCallbacks = {};
+      delete document.body.dataset.simWorker;
+      syncWorkerToggleUi();
     }
   }
 
@@ -253,18 +287,58 @@
     navigator.serviceWorker.register("sw.js").catch(function () { });
   }
 
-  // Backend choice: Canvas2D unless the visitor opted in and the 3D layer
-  // came up. Any failure leaves Canvas2D running, so this never blocks boot.
-  function enable3d() {
-    if (!want3d || !canvas3d || !overlayCtx || typeof Render3D === "undefined") return;
-    Render3D.init(canvas3d, viewW, viewH, dpr).then(function (kind) {
-      if (!kind) return;
+  function sync3dToggleUi(stateText, pressed) {
+    var btn = document.getElementById("btn-3d");
+    if (!btn) return;
+    btn.textContent = stateText;
+    btn.setAttribute("aria-pressed", pressed ? "true" : "false");
+    btn.classList.toggle("primary", !!pressed);
+  }
+
+  function set3dEnabled(on) {
+    want3d = !!on;
+    if (!want3d) {
+      Render.setBackend("canvas2d");
+      if (canvas3d) canvas3d.classList.add("hidden");
+      if (overlay) overlay.classList.add("hidden");
+      delete document.body.dataset.renderer;
+      sync3dToggleUi("3D: Off", false);
+      return Promise.resolve("canvas2d");
+    }
+    if (!canvas3d || !overlayCtx || typeof Render3D === "undefined") {
+      sync3dToggleUi("3D: Off", false);
+      return Promise.resolve("canvas2d");
+    }
+    if (Render3D.isReady()) {
+      canvas3d.classList.remove("hidden");
+      overlay.classList.remove("hidden");
+      resize();
+      Render.setBackend("webgpu", Render3D, overlayCtx);
+      document.body.dataset.renderer = Render3D.kind() || "webgpu";
+      sync3dToggleUi("3D: On", true);
+      return Promise.resolve("webgpu");
+    }
+    sync3dToggleUi("3D…", false);
+    return Render3D.init(canvas3d, viewW, viewH, dpr).then(function (kind) {
+      if (!kind || !want3d) {
+        sync3dToggleUi("3D: Off", false);
+        return "canvas2d";
+      }
       canvas3d.classList.remove("hidden");
       overlay.classList.remove("hidden");
       resize();
       Render.setBackend("webgpu", Render3D, overlayCtx);
       document.body.dataset.renderer = kind;
+      sync3dToggleUi("3D: On", true);
+      return "webgpu";
     });
+  }
+
+  // Backend choice: Canvas2D unless the visitor opted in and the 3D layer
+  // came up. Any failure leaves Canvas2D running, so this never blocks boot.
+  function enable3d() {
+    if (!want3d) return;
+    set3dEnabled(true);
   }
 
   function fitCamera() {
@@ -537,6 +611,12 @@
   }
 
   registerServiceWorker();
+  window.FBRuntime = {
+    set3dEnabled: set3dEnabled,
+    is3dEnabled: function () { return Render.getBackend() === "webgpu"; },
+    setWorkerEnabled: setWorkerEnabled,
+    isWorkerEnabled: function () { return !!(workerReady && simWorker); }
+  };
   UI.init(sim, focusOn);
   resize();
   fitCamera();

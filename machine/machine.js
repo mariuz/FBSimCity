@@ -32,6 +32,7 @@ const els = {
   statusText: document.getElementById('status-text'),
   sql: document.getElementById('sql'),
   run: document.getElementById('run'),
+  cancel: document.getElementById('cancel'),
   explain: document.getElementById('explain'),
   sweep: document.getElementById('sweep'),
   introspect: document.getElementById('introspect'),
@@ -52,6 +53,16 @@ let engineMod = null;
 let replicaDb = null;
 let replicator = null;
 let busy = false;
+let activeAbort = null;
+
+function makeEngineWorker() {
+  return new Worker(new URL(ENGINE_BASE + 'firebird-engine-worker.js', location.origin));
+}
+
+function engineWorkerOption(mod) {
+  const ver = String((mod && mod.VERSION) || '');
+  return ver >= '1.1.0' ? makeEngineWorker : makeEngineWorker();
+}
 const telemetryChannel = typeof BroadcastChannel !== 'undefined'
   ? new BroadcastChannel('fbsimcity-telemetry')
   : null;
@@ -326,6 +337,10 @@ const CORRESPONDENCE = [
    'compactJournal() / applyRetentionPolicy() collapses INSERT+UPDATE or UPDATE+UPDATE in FB_REPL_JOURNAL$'],
   ['Schema compatibility guard & telemetry metrics',
    'checkReplicationSchemaCompatibility() + createReplicationMetricsCollector().collect()'],
+  ['Cancelling a runaway query without losing committed data',
+   'Cancel — db.cancelOperation() / AbortSignal (IAttachment::cancelOperation(fb_cancel_raise))'],
+  ['Distinct database header GUIDs across cloned / paired databases',
+   "SELECT RDB$GET_CONTEXT('SYSTEM', 'DB_GUID') FROM RDB$DATABASE"],
 ];
 
 // ---- helpers -------------------------------------------------------------
@@ -348,6 +363,10 @@ function setStatus(state, text) {
 
 function setButtonsDisabled(disabled) {
   els.run.disabled = disabled;
+  if (els.cancel) {
+    els.cancel.disabled = disabled && !activeAbort;
+    els.cancel.textContent = activeAbort ? 'Cancel running' : 'Cancel';
+  }
   if (els.explain) els.explain.disabled = disabled;
   if (els.sweep) els.sweep.disabled = disabled;
   if (els.introspect) els.introspect.disabled = disabled;
@@ -435,7 +454,7 @@ async function explainOne(sql) {
   return { plan, detailed };
 }
 
-async function runOne(sql, kind) {
+async function runOne(sql, kind, signal) {
   if (kind === 'explain') return explainOne(sql);
   const wantQuery = kind ? kind === 'query' : looksLikeQuery(sql);
   let planText = '';
@@ -444,7 +463,10 @@ async function runOne(sql, kind) {
       planText = (await db.explain(sql, { detailed: true })) || '';
     }
   } catch (e) { /* DDL statements carry no execution plan */ }
-  const res = await (wantQuery ? db.query(sql) : db.exec(sql));
+  const opts = signal ? { signal } : undefined;
+  const res = await (wantQuery
+    ? (opts ? db.query(sql, [], opts) : db.query(sql))
+    : (opts ? db.exec(sql, opts) : db.exec(sql)));
   broadcastTelemetry({ sql, planText });
   return res;
 }
@@ -488,22 +510,86 @@ async function runWorkbench() {
   const sql = els.sql.value.trim();
   if (!sql) return;
   busy = true;
+  activeAbort = typeof AbortController === 'function' ? new AbortController() : null;
   setButtonsDisabled(true);
   setStatus('busy', 'Running…');
   els.result.replaceChildren();
   const started = performance.now();
   try {
-    const res = await runOne(sql, null);
+    const res = await runOne(sql, null, activeAbort ? activeAbort.signal : undefined);
     renderStep(sql, res, null);
     els.timing.textContent = `${Math.round(performance.now() - started)} ms`;
   } catch (e) {
     renderStep(sql, null, String((e && e.message) || e));
     els.timing.textContent = `failed after ${Math.round(performance.now() - started)} ms`;
+  } finally {
+    activeAbort = null;
   }
   await refreshMarkers();
   setStatus('ready', 'Ready');
   setButtonsDisabled(false);
   busy = false;
+}
+
+async function runCancel() {
+  if (!db) return;
+  if (busy && activeAbort) {
+    activeAbort.abort();
+    if (typeof db.cancelOperation === 'function') {
+      try { await db.cancelOperation(); } catch (e) { /* abort signal already tripped */ }
+    }
+    broadcastTelemetry({ cancel: { statementCancelled: true } });
+    return;
+  }
+  if (busy) return;
+  await withBusy('Testing query cancellation…', async () => {
+    const setupSql = "RECREATE TABLE CANCEL_DEMO (ID INTEGER NOT NULL PRIMARY KEY, NOTE VARCHAR(40))";
+    const seedSql = "INSERT INTO CANCEL_DEMO (ID, NOTE) VALUES (1, 'committed-before-cancel')";
+    await db.exec(setupSql);
+    await db.exec(seedSql);
+    renderStep(`${setupSql};\n${seedSql};`, null, null);
+
+    const runawaySql =
+      'WITH RECURSIVE R(N) AS (\n' +
+      '  SELECT 1 FROM RDB$DATABASE\n' +
+      '  UNION ALL\n' +
+      '  SELECT N + 1 FROM R WHERE N < 1000\n' +
+      ')\n' +
+      'SELECT COUNT(*) AS PAIRS FROM R A, R B, R C';
+    const ctl = new AbortController();
+    const timer = setTimeout(() => { ctl.abort(); }, 20);
+    let cancelReason = null;
+    try {
+      await db.query(runawaySql, [], { signal: ctl.signal });
+    } catch (e) {
+      cancelReason = String((e && e.message) || e);
+    } finally {
+      clearTimeout(timer);
+    }
+    renderStep(`-- db.query(runawaySql, [], { signal }) + abort after 20 ms\n${runawaySql}`, {
+      rows: [{
+        CANCELLED: Boolean(cancelReason),
+        REASON: cancelReason || 'completed before abort timer',
+      }],
+    }, null);
+
+    const checkRes = await db.query('SELECT ID, NOTE FROM CANCEL_DEMO ORDER BY ID');
+    const survivedRows = (checkRes && checkRes.rows) || [];
+    renderStep('-- verify committed state survived intact\nSELECT ID, NOTE FROM CANCEL_DEMO ORDER BY ID',
+      { rows: survivedRows }, null);
+
+    const ok = Boolean(cancelReason) && survivedRows.length === 1;
+    broadcastTelemetry({
+      cancel: { statementCancelled: Boolean(cancelReason), survivedRows: survivedRows.length },
+    });
+    verdictBox(ok, ok
+      ? `The 1,000,000,000-row cross-join was interrupted mid-flight (${cancelReason}) via ` +
+        `IAttachment::cancelOperation(fb_cancel_raise) / SharedCancelChannel, and the ` +
+        `previously committed row in CANCEL_DEMO is still intact (${survivedRows.length} row). ` +
+        `Cancelling a statement aborts that statement alone, not the database.`
+      : `Cancellation demo finished with cancel=${Boolean(cancelReason)} and ` +
+        `${survivedRows.length} surviving rows.`);
+  });
 }
 
 async function runExplain() {
@@ -702,8 +788,9 @@ function firebirdSafe(handle) {
 
 async function ensureReplicaDb() {
   if (replicaDb) return replicaDb;
-  const worker = new Worker(new URL(ENGINE_BASE + 'firebird-engine-worker.js', location.origin));
-  replicaDb = new engineMod.FirebirdBrowser(REPLICA_DB_NAME, { worker });
+  replicaDb = new engineMod.FirebirdBrowser(REPLICA_DB_NAME, {
+    worker: engineWorkerOption(engineMod),
+  });
   await replicaDb.query('SELECT 1 AS ONE FROM RDB$DATABASE');
   return replicaDb;
 }
@@ -770,6 +857,24 @@ async function runReplicate() {
     }
     const replicateDatabases = replicationApi('replicateDatabases');
     const replica = await ensureReplicaDb();
+
+    // 0. verify ODS header DB_GUID isolation across primary & replica (M41)
+    let distinctGuids = true;
+    try {
+      const [pGuidRes, rGuidRes] = await Promise.all([
+        db.query("SELECT TRIM(RDB$GET_CONTEXT('SYSTEM', 'DB_GUID')) AS DB_GUID FROM RDB$DATABASE"),
+        replica.query("SELECT TRIM(RDB$GET_CONTEXT('SYSTEM', 'DB_GUID')) AS DB_GUID FROM RDB$DATABASE"),
+      ]);
+      const pGuid = (row(pGuidRes) && row(pGuidRes).DB_GUID) || '';
+      const rGuid = (row(rGuidRes) && row(rGuidRes).DB_GUID) || '';
+      if (pGuid && rGuid) distinctGuids = pGuid !== rGuid;
+      renderStep("-- SELECT RDB$GET_CONTEXT('SYSTEM', 'DB_GUID') FROM RDB$DATABASE  (Ods::header_page)", {
+        rows: [
+          { NODE: 'primary', DB_GUID: pGuid || '(none)', DISTINCT: distinctGuids },
+          { NODE: 'replica', DB_GUID: rGuid || '(none)', DISTINCT: distinctGuids },
+        ],
+      }, null);
+    } catch (e) { /* DB_GUID readout is optional */ }
 
     // 1. the same table on two separate databases
     const ddl = `CREATE TABLE ${REPL_TABLE} (ID INTEGER NOT NULL PRIMARY KEY, NAME VARCHAR(40))`;
@@ -922,7 +1027,7 @@ async function runReplicate() {
       } catch (e) { /* optional on older engine builds */ }
     }
 
-    const ok = sameRows(primaryRows, replicaRows) && after.lagEntries === 0;
+    const ok = sameRows(primaryRows, replicaRows) && after.lagEntries === 0 && distinctGuids;
     broadcastTelemetry({
       replication: {
         event: 'sync',
@@ -1083,8 +1188,7 @@ async function boot() {
   try {
     const mod = await import(ENGINE_BASE + 'firebird-browser.mjs');
     engineMod = mod;
-    const worker = new Worker(new URL(ENGINE_BASE + 'firebird-engine-worker.js', location.origin));
-    db = new mod.FirebirdBrowser(DB_NAME, { worker });
+    db = new mod.FirebirdBrowser(DB_NAME, { worker: engineWorkerOption(mod) });
     const hello = await db.query(
       "SELECT TRIM(RDB$GET_CONTEXT('SYSTEM', 'ENGINE_VERSION')) AS V FROM RDB$DATABASE");
     const v = row(hello);
@@ -1098,6 +1202,7 @@ async function boot() {
 }
 
 els.run.addEventListener('click', runWorkbench);
+if (els.cancel) els.cancel.addEventListener('click', runCancel);
 if (els.explain) els.explain.addEventListener('click', runExplain);
 if (els.sweep) els.sweep.addEventListener('click', runSweep);
 if (els.introspect) els.introspect.addEventListener('click', runIntrospect);

@@ -544,7 +544,7 @@ var FB = (function () {
   ];
 
   return {
-    VERSION: "0.14.0",
+    VERSION: "0.15.0",
     buildings: buildings,
     challenges: challenges,
     byId: byId,

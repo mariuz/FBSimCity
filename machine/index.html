@@ -81,6 +81,7 @@
       placeholder="SELECT CURRENT_TRANSACTION FROM RDB$DATABASE"></textarea>
     <div class="actions">
       <button type="button" id="run" class="primary" disabled>Run</button>
+      <button type="button" id="cancel" class="ghost" disabled title="cancelOperation() / AbortSignal: interrupt an in-flight query or run a zero-loss cancel demo">Cancel</button>
       <button type="button" id="explain" class="ghost" disabled>Explain</button>
       <button type="button" id="sweep" class="ghost" disabled>Sweep</button>
       <button type="button" id="introspect" class="ghost" disabled>Introspect</button>
@@ -125,7 +126,7 @@
       the model.</li>
     <li><b>Replication here is the library's, not the engine's.</b> The
       <b>Replicate</b>, <b>Promote</b> and <b>Rewind</b> buttons drive
-      firebird-wasm's logical replication (0.20.3 and newer; checked against 0.30.1) between two real, separate
+      firebird-wasm's logical replication (0.20.3 and newer; checked against 1.1.0) between two real, separate
       databases: each write is captured into <code>FB_REPL_JOURNAL$</code>
       with an LSN, <code>compactJournal()</code> coalesces superseded row
       mutations, <code>checkReplicationSchemaCompatibility()</code> verifies

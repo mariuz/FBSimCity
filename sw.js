@@ -11,7 +11,7 @@
  * arrives on the next visit. CACHE_VERSION must equal FB.VERSION in
  * js/data.js; the test suite fails if they drift apart.
  */
-var CACHE_VERSION = "0.14.0";
+var CACHE_VERSION = "0.15.0";
 var CACHE = "fbsimcity-" + CACHE_VERSION;
 
 var SHELL = [

@@ -873,7 +873,8 @@
       .call(document.getElementById("ctl-scenario").options)
       .map(function (o) { return o.value; }).filter(function (v) { return v; });
     var knownParams = ["scenario", "theme", "warp", "panel", "lock", "dock",
-                       "rate", "writes", "cache"];
+                       "rate", "writes", "cache", "seed", "renderer", "worker",
+                       "devtools", "sw"];
 
     urls.forEach(function (u) {
       var qs = u.split("?")[1].replace(/&amp;/g, "&");
@@ -956,6 +957,7 @@
       writeQueueFlushed: s.writeQueueFlushed, preimageRollbacks: s.preimageRollbacks,
       prunedLsn: s.repl.prunedLsn, dlq: s.repl.dlq, diverged: s.repl.diverged,
       astCount: s.astCount,
+      cancelledStatements: s.cancelledStatements,
       time: s.time
     };
     Object.keys(nums).forEach(function (k) {
@@ -1605,6 +1607,10 @@
     t.ok("the machine room wires firebird-wasm 0.20.3 compactJournal, checkReplicationSchemaCompatibility, and createReplicationMetricsCollector",
       /compactJournal/.test(js) && /checkReplicationSchemaCompatibility/.test(js) &&
       /createReplicationMetricsCollector/.test(js));
+    t.ok("the machine room wires firebird-wasm 1.1.0 statement cancellation and ODS header DB_GUID verification",
+      /id="cancel"/.test(html) && /cancelOperation/.test(js) &&
+      /AbortController/.test(js) && /DB_GUID/.test(js) &&
+      /engineWorkerOption/.test(js));
     t.ok("the machine room says its replication is the library's, not the engine's",
       /library's, not the engine's/.test(html) && /replication\.conf/.test(html));
     t.ok("Delete the database also removes the replica's store",
@@ -1685,6 +1691,31 @@
       /function addRoofShadows\(/.test(rsrc || "") && /function addRoadPulses\(/.test(rsrc || "") &&
       /SHADOW_PAD\s*=\s*\[/.test(rsrc || "") && /THREE\.AdditiveBlending/.test(rsrc || "") &&
       /api\.theme === "day"/.test(rsrc || "") && /glow\.material\.opacity = \(day/.test(rsrc || ""));
+    t.ok("the 3D layer instances Page Cache Plaza buffers and Database File page stripes",
+      /function addCacheAndStorage\(/.test(rsrc || "") &&
+      /cacheSlabs:\s*cacheSlabCount/.test(rsrc || "") &&
+      /storageSlabs:\s*storageSlabCount/.test(rsrc || ""));
+    t.ok("the UI exposes #btn-3d and #ctl-worker toggles and serializes renderer=webgpu / worker=1 in share URLs",
+      !!document.getElementById("btn-3d") && !!document.getElementById("ctl-worker") &&
+      /set3dEnabled/.test(msrc || "") && /setWorkerEnabled/.test(msrc || ""));
+    var cs = Sim.create({ seed: 91 });
+    Sim.warm(cs, 4);
+    Sim.cancelStatement(cs);
+    t.ok("Sim.cancelStatement() aborts an in-flight SELECT via fb_cancel_raise without rolling back committed markers",
+      cs.cancelledStatements === 1 && cs.cancelFlash === 1);
+    Sim.ingestTelemetry(cs, { cancel: { statementCancelled: true, survivedRows: 1 } });
+    t.ok("Machine Room cancellation telemetry triggers Sim.cancelStatement()",
+      cs.cancelledStatements === 2);
+    var ctlW = document.getElementById("ctl-worker");
+    var wasW = ctlW ? ctlW.checked : false;
+    if (ctlW) ctlW.checked = true;
+    Render.setBackend("webgpu", fake, o2.getContext("2d"));
+    var share3d = UI.buildShareUrl(cs);
+    Render.setBackend("canvas2d");
+    if (ctlW) ctlW.checked = wasW;
+    t.ok("UI.buildShareUrl() includes renderer=webgpu and worker=1 when enabled",
+      share3d.indexOf("renderer=webgpu") !== -1 && share3d.indexOf("worker=1") !== -1,
+      share3d);
     t.ok("the 3D layer avoids lit materials (the isometric view matrix is not orthonormal)",
       !/MeshLambertMaterial|MeshStandardMaterial|MeshPhongMaterial|DirectionalLight/.test(rsrc || ""));
     t.ok("the 3D camera uses the 2D projection constants, not its own",
@@ -1918,7 +1949,9 @@
       fetchText("../js/ui.js"),
       fetchText("../manifest.webmanifest"),
       fetchText("../sw.js"),
-      fetchText("../engine.html")
+      fetchText("../engine.html"),
+      fetchText("../test/ci-runner.mjs"),
+      fetchText("../.github/workflows/ci.yml")
     ]).then(function (files) {
       window.__indexHtml = files[4];
       testPurity(files[0]);
@@ -1945,6 +1978,8 @@
       testHardening(files[4], files[10]);
       testSecondaryPages(files[3], files[13], files[5]);
       testInstallable(files[11], files[12], files[9], files[4]);
+      t.ok("repository ships Playwright CI runner (test/ci-runner.mjs) and GitHub Actions workflow (.github/workflows/ci.yml)",
+        /CI GATE: PASSED/.test(files[14] || "") && /node test\/ci-runner\.mjs/.test(files[15] || ""));
 
       return testShellFiles(files[12]).then(function () {
         return testSimWorker();

@@ -32,6 +32,7 @@
     <button id="btn-pause">⏸ Pause</button>
     <button id="btn-speed">1×</button>
     <button id="btn-theme">☀ Day</button>
+    <button id="btn-3d" type="button" aria-pressed="false" title="Toggle WebGPU / WebGL2 3D renderer (?renderer=webgpu)">3D: Off</button>
     <button id="btn-share" title="Copy a shareable link to the current city state">🔗 Share</button>
     <button id="btn-help" title="Keyboard shortcuts">?</button>
     <button id="btn-about">About</button>
@@ -138,6 +139,11 @@
   <div class="ctl switch danger">
     <label><input type="checkbox" id="ctl-longtxn"> Long-running transaction
       <span class="hint">pins the OIT — garbage piles up</span></label>
+  </div>
+
+  <div class="ctl switch">
+    <label><input type="checkbox" id="ctl-worker"> Web Worker simulation
+      <span class="hint">steps model off-thread (?worker=1)</span></label>
   </div>
 
   <div class="btnrow">
@@ -256,7 +262,7 @@
   <span class="stat">delta <b id="st-delta"></b></span>
   <span class="stat">repl lag <b id="st-lag"></b> <span class="dim">(<b id="st-segs"></b> seg)</span></span>
   <span class="stat">model clock <b id="st-clock"></b></span>
-  <span class="stat version">v0.14.0</span>
+  <span class="stat version">v0.15.0</span>
 </footer>
 
 <div id="pop-next" class="glossary" popover="auto" role="tooltip"><b>Next transaction</b> — the id the next transaction will be given. It only ever goes up, and the gap between it and the markers below is how much history the engine is holding.</div>
